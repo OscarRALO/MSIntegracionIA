@@ -1,0 +1,172 @@
+<!DOCTYPE html>
+<html lang="es" xmlns:th="http://www.thymeleaf.org">
+<head th:replace="~{fragments/layout :: head('Monitoreo Telegram & IA')}"></head>
+<body>
+<nav th:replace="~{fragments/layout :: navbar(${activePage})}"></nav>
+<div th:replace="~{fragments/layout :: alerts}"></div>
+
+<div class="container-fluid px-4 pb-5">
+    <div class="row g-4">
+        <!-- Simulador de Bot Telegram -->
+        <div class="col-lg-4">
+            <div class="card p-3 mb-4">
+                <h5>Simulador / Pruebas Bot Telegram</h5>
+                <p class="small text-muted mb-2">
+                    Prueba comandos (<code>/start</code>, <code>/vincular PAY-1001</code>, <code>/estado</code>, <code>/pagar 1</code>, <code>/prorroga 4 5</code>)
+                    o mensajes en lenguaje natural (<code>"Ya realicé la transferencia"</code>, <code>"Necesito 4 días más"</code>).
+                </p>
+                <div class="mb-2 small">
+                    <strong>Estado Bot Real:</strong>
+                    <span th:if="${botStatus.tokenConfigured}" class="badge bg-success">Conectado</span>
+                    <span th:unless="${botStatus.tokenConfigured}" class="badge bg-secondary">Sin TELEGRAM_BOT_TOKEN (modo local)</span>
+                </div>
+
+                <form th:action="@{/tracking/simulate-telegram}" method="post" class="mt-2">
+                    <div class="mb-2">
+                        <label class="form-label small mb-1">Chat ID *</label>
+                        <input type="text" name="chatId" class="form-control form-control-sm" value="1001001" required>
+                    </div>
+                    <div class="mb-2">
+                        <label class="form-label small mb-1">Username Telegram</label>
+                        <input type="text" name="username" class="form-control form-control-sm" value="cliente_demo">
+                    </div>
+                    <div class="mb-3">
+                        <label class="form-label small mb-1">Mensaje del cliente *</label>
+                        <textarea name="text" rows="2" class="form-control form-control-sm" required
+                                  placeholder="/vincular PAY-1001"></textarea>
+                    </div>
+                    <button type="submit" class="btn btn-primary btn-sm w-100">Simular Mensaje Entrante</button>
+                </form>
+
+                <div th:if="${simResult != null}" class="alert alert-info mt-3 mb-0 small">
+                    <div><strong>Entrada:</strong> <span th:text="${simResult.incomingText}"></span></div>
+                    <div><strong>Intención detectada:</strong> <span class="badge bg-dark" th:text="${simResult.detectedIntent}"></span></div>
+                    <hr class="my-2">
+                    <div><strong>Respuesta del Bot:</strong></div>
+                    <div class="pre-wrap mt-1" th:text="${simResult.botReply}"></div>
+                </div>
+            </div>
+
+            <!-- Códigos de vinculación rápidos -->
+            <div class="card p-3">
+                <h6>Códigos de Vinculación Rápida</h6>
+                <ul class="list-group list-group-flush small">
+                    <li th:each="d : ${debtors}" class="list-group-item px-0 d-flex justify-content-between">
+                        <span th:text="${d.fullName}">Cliente</span>
+                        <span>
+                            <code th:text="${'/vincular ' + d.linkCode}">/vincular PAY-1001</code>
+                            <span th:if="${d.telegramChatId != null}" class="text-success ms-1" th:text="'(' + ${d.telegramChatId} + ')'"></span>
+                        </span>
+                    </li>
+                </ul>
+            </div>
+        </div>
+
+        <!-- Trazabilidad de notificaciones y respuestas -->
+        <div class="col-lg-8">
+            <div class="card p-3 mb-4">
+                <div class="d-flex flex-wrap justify-content-between align-items-center mb-3 gap-2">
+                    <div>
+                        <h5 class="mb-0">Historial de Notificaciones y Respuestas (Trazabilidad)</h5>
+                        <small class="text-muted">
+                            Enviados: <strong th:text="${summary.sentCount}">0</strong> ·
+                            Fallidos: <strong class="text-danger" th:text="${summary.failedCount}">0</strong> ·
+                            Respuestas recibidas: <strong th:text="${summary.inboundRepliesCount}">0</strong> ·
+                            Con IA: <strong th:text="${summary.aiGeneratedCount}">0</strong>
+                        </small>
+                    </div>
+                    <form th:action="@{/tracking}" method="get" class="d-flex gap-2">
+                        <select name="direction" class="form-select form-select-sm" onchange="this.form.submit()">
+                            <option value="">Todas las direcciones</option>
+                            <option value="OUTBOUND" th:selected="${direction == 'OUTBOUND'}">OUTBOUND (Salientes)</option>
+                            <option value="INBOUND" th:selected="${direction == 'INBOUND'}">INBOUND (Entrantes)</option>
+                        </select>
+                        <select name="status" class="form-select form-select-sm" onchange="this.form.submit()">
+                            <option value="">Todos los estados</option>
+                            <option value="SENT" th:selected="${status == 'SENT'}">SENT</option>
+                            <option value="FAILED" th:selected="${status == 'FAILED'}">FAILED</option>
+                            <option value="RECEIVED" th:selected="${status == 'RECEIVED'}">RECEIVED</option>
+                        </select>
+                    </form>
+                </div>
+
+                <div class="table-responsive">
+                    <table class="table table-hover align-middle table-sm mb-0">
+                        <thead class="table-light">
+                        <tr>
+                            <th>Fecha</th>
+                            <th>Dirección / Estado</th>
+                            <th>Cliente / Chat</th>
+                            <th>Contenido</th>
+                            <th>IA / Intención</th>
+                        </tr>
+                        </thead>
+                        <tbody>
+                        <tr th:if="${#lists.isEmpty(logs)}">
+                            <td colspan="5" class="text-center text-muted py-4">Sin interacciones registradas todavía.</td>
+                        </tr>
+                        <tr th:each="l : ${logs}">
+                            <td class="small text-muted" th:text="${#strings.substring(l.createdAt.toString(), 0, 19).replace('T', ' ')}">2026-01-01</td>
+                            <td class="small">
+                                <span class="badge"
+                                      th:classappend="${l.direction == 'INBOUND'} ? 'bg-info text-dark' : 'bg-primary'"
+                                      th:text="${l.direction}">OUTBOUND</span>
+                                <span class="badge"
+                                      th:classappend="${l.status == 'FAILED'} ? 'bg-danger' : (${l.status == 'SENT'} ? 'bg-success' : 'bg-secondary')"
+                                      th:text="${l.status}">SENT</span>
+                            </td>
+                            <td class="small">
+                                <div class="fw-semibold" th:text="${l.debtorName ?: 'Desconocido'}">Cliente</div>
+                                <div class="text-muted" th:text="'Chat: ' + ${l.telegramChatId ?: '-'}">Chat</div>
+                            </td>
+                            <td class="small pre-wrap" style="max-width: 340px;">
+                                <div th:text="${l.messageContent}">Mensaje</div>
+                                <div th:if="${l.errorMessage != null}" class="text-danger mt-1" th:text="'Error: ' + ${l.errorMessage}">Error</div>
+                            </td>
+                            <td class="small">
+                                <span th:if="${l.aiGenerated}" class="badge bg-success">IA</span>
+                                <span th:if="${l.detectedIntent != null}" class="badge bg-dark" th:text="${l.detectedIntent}">INTENT</span>
+                            </td>
+                        </tr>
+                        </tbody>
+                    </table>
+                </div>
+            </div>
+
+            <!-- Logs de IA -->
+            <div class="card p-3">
+                <h5 class="mb-3">Bitácora de Decisiones de Inteligencia Artificial</h5>
+                <div class="table-responsive">
+                    <table class="table table-sm align-middle mb-0">
+                        <thead class="table-light">
+                        <tr>
+                            <th>Operación</th>
+                            <th>Motor</th>
+                            <th>Contexto</th>
+                            <th>Resultado</th>
+                        </tr>
+                        </thead>
+                        <tbody>
+                        <tr th:if="${#lists.isEmpty(aiLogs)}">
+                            <td colspan="4" class="text-center text-muted py-3">Sin registros de IA aún.</td>
+                        </tr>
+                        <tr th:each="ai : ${aiLogs}">
+                            <td class="small fw-semibold" th:text="${ai.operationType}">OP</td>
+                            <td class="small">
+                                <span class="badge" th:classappend="${ai.usedGemini} ? 'bg-success' : 'bg-secondary'"
+                                      th:text="${ai.provider}">PROVIDER</span>
+                            </td>
+                            <td class="small text-muted" th:text="${ai.promptSummary}">Resumen</td>
+                            <td class="small pre-wrap" th:text="${ai.responseOutput}">Respuesta</td>
+                        </tr>
+                        </tbody>
+                    </table>
+                </div>
+            </div>
+        </div>
+    </div>
+</div>
+
+<th:block th:replace="~{fragments/layout :: scripts}"></th:block>
+</body>
+</html>

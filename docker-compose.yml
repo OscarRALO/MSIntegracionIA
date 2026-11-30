@@ -1,0 +1,138 @@
+services:
+  postgres:
+    image: postgres:16-alpine
+    container_name: cobranza-postgres
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-cobranza_admin}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-cobranza_pass_2026}
+    ports:
+      - "5432:5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+      - ./infrastructure/postgres/init-databases.sql:/docker-entrypoint-initdb.d/init-databases.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-cobranza_admin}"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  debtor-service:
+    build:
+      context: ./debtor-service
+    container_name: cobranza-debtor-service
+    ports:
+      - "8081:8081"
+    environment:
+      SPRING_DATASOURCE_URL: jdbc:postgresql://postgres:5432/debtor_db
+      SPRING_DATASOURCE_USERNAME: ${POSTGRES_USER:-cobranza_admin}
+      SPRING_DATASOURCE_PASSWORD: ${POSTGRES_PASSWORD:-cobranza_pass_2026}
+      APP_SEED_ENABLED: ${APP_SEED_ENABLED:-true}
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+  ai-service:
+    build:
+      context: ./ai-service
+    container_name: cobranza-ai-service
+    ports:
+      - "8082:8082"
+    environment:
+      SPRING_DATASOURCE_URL: jdbc:postgresql://postgres:5432/ai_db
+      SPRING_DATASOURCE_USERNAME: ${POSTGRES_USER:-cobranza_admin}
+      SPRING_DATASOURCE_PASSWORD: ${POSTGRES_PASSWORD:-cobranza_pass_2026}
+      GEMINI_API_KEY: ${GEMINI_API_KEY:-}
+      GEMINI_MODEL: ${GEMINI_MODEL:-gemini-2.5-flash}
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+  notification-tracking-service:
+    build:
+      context: ./notification-tracking-service
+    container_name: cobranza-tracking-service
+    ports:
+      - "8083:8083"
+    environment:
+      SPRING_DATASOURCE_URL: jdbc:postgresql://postgres:5432/tracking_db
+      SPRING_DATASOURCE_USERNAME: ${POSTGRES_USER:-cobranza_admin}
+      SPRING_DATASOURCE_PASSWORD: ${POSTGRES_PASSWORD:-cobranza_pass_2026}
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+  telegram-service:
+    build:
+      context: ./telegram-service
+    container_name: cobranza-telegram-service
+    ports:
+      - "8084:8084"
+    environment:
+      SPRING_DATASOURCE_URL: jdbc:postgresql://postgres:5432/telegram_db
+      SPRING_DATASOURCE_USERNAME: ${POSTGRES_USER:-cobranza_admin}
+      SPRING_DATASOURCE_PASSWORD: ${POSTGRES_PASSWORD:-cobranza_pass_2026}
+      TELEGRAM_BOT_TOKEN: ${TELEGRAM_BOT_TOKEN:-}
+      TELEGRAM_BOT_USERNAME: ${TELEGRAM_BOT_USERNAME:-}
+      TELEGRAM_POLLING_ENABLED: ${TELEGRAM_POLLING_ENABLED:-true}
+      DEBTOR_SERVICE_URL: http://debtor-service:8081
+      AI_SERVICE_URL: http://ai-service:8082
+      TRACKING_SERVICE_URL: http://notification-tracking-service:8083
+      REMINDER_SERVICE_URL: http://reminder-service:8085
+    depends_on:
+      postgres:
+        condition: service_healthy
+      debtor-service:
+        condition: service_started
+      ai-service:
+        condition: service_started
+      notification-tracking-service:
+        condition: service_started
+
+  reminder-service:
+    build:
+      context: ./reminder-service
+    container_name: cobranza-reminder-service
+    ports:
+      - "8085:8085"
+    environment:
+      SPRING_DATASOURCE_URL: jdbc:postgresql://postgres:5432/reminder_db
+      SPRING_DATASOURCE_USERNAME: ${POSTGRES_USER:-cobranza_admin}
+      SPRING_DATASOURCE_PASSWORD: ${POSTGRES_PASSWORD:-cobranza_pass_2026}
+      APP_SEED_ENABLED: ${APP_SEED_ENABLED:-true}
+      DEBTOR_SERVICE_URL: http://debtor-service:8081
+      AI_SERVICE_URL: http://ai-service:8082
+      TRACKING_SERVICE_URL: http://notification-tracking-service:8083
+      TELEGRAM_SERVICE_URL: http://telegram-service:8084
+    depends_on:
+      postgres:
+        condition: service_healthy
+      debtor-service:
+        condition: service_started
+      ai-service:
+        condition: service_started
+      notification-tracking-service:
+        condition: service_started
+      telegram-service:
+        condition: service_started
+
+  web-dashboard-service:
+    build:
+      context: ./web-dashboard-service
+    container_name: cobranza-web-dashboard
+    ports:
+      - "8080:8080"
+    environment:
+      DEBTOR_SERVICE_URL: http://debtor-service:8081
+      AI_SERVICE_URL: http://ai-service:8082
+      TRACKING_SERVICE_URL: http://notification-tracking-service:8083
+      TELEGRAM_SERVICE_URL: http://telegram-service:8084
+      REMINDER_SERVICE_URL: http://reminder-service:8085
+    depends_on:
+      - debtor-service
+      - ai-service
+      - notification-tracking-service
+      - telegram-service
+      - reminder-service
+
+volumes:
+  postgres_data:

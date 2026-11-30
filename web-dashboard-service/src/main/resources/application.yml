@@ -1,0 +1,21 @@
+server:
+  port: 8080
+
+spring:
+  application:
+    name: web-dashboard-service
+  thymeleaf:
+    cache: false
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info
+
+services:
+  debtor-url: ${DEBTOR_SERVICE_URL:http://localhost:8081}
+  ai-url: ${AI_SERVICE_URL:http://localhost:8082}
+  tracking-url: ${TRACKING_SERVICE_URL:http://localhost:8083}
+  telegram-url: ${TELEGRAM_SERVICE_URL:http://localhost:8084}
+  reminder-url: ${REMINDER_SERVICE_URL:http://localhost:8085}

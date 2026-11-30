@@ -1,0 +1,237 @@
+<!DOCTYPE html>
+<html lang="es" xmlns:th="http://www.thymeleaf.org">
+<head th:replace="~{fragments/layout :: head('Deudores y Obligaciones')}"></head>
+<body>
+<nav th:replace="~{fragments/layout :: navbar(${activePage})}"></nav>
+<div th:replace="~{fragments/layout :: alerts}"></div>
+
+<div class="container-fluid px-4 pb-5">
+    <div class="row g-4">
+        <!-- Formulario Deudor -->
+        <div class="col-lg-4">
+            <div class="card p-3 mb-4">
+                <h5 th:text="${editingDebtor != null} ? 'Editar Cliente Deudor #' + ${editingDebtor.id} : 'Registrar Cliente Deudor'">Registrar Cliente</h5>
+                <form th:action="@{/debtors/save}" method="post" class="mt-2">
+                    <input type="hidden" name="id" th:value="${editingDebtor?.id}">
+                    <div class="mb-2">
+                        <label class="form-label small mb-1">Nombre completo *</label>
+                        <input type="text" name="fullName" class="form-control form-control-sm" required
+                               th:value="${editingDebtor?.fullName}">
+                    </div>
+                    <div class="row g-2 mb-2">
+                        <div class="col-6">
+                            <label class="form-label small mb-1">Documento *</label>
+                            <input type="text" name="documentNumber" class="form-control form-control-sm" required
+                                   th:value="${editingDebtor?.documentNumber}">
+                        </div>
+                        <div class="col-6">
+                            <label class="form-label small mb-1">Teléfono</label>
+                            <input type="text" name="phone" class="form-control form-control-sm"
+                                   th:value="${editingDebtor?.phone}">
+                        </div>
+                    </div>
+                    <div class="mb-2">
+                        <label class="form-label small mb-1">Correo electrónico</label>
+                        <input type="email" name="email" class="form-control form-control-sm"
+                               th:value="${editingDebtor?.email}">
+                    </div>
+                    <div class="row g-2 mb-2">
+                        <div class="col-6">
+                            <label class="form-label small mb-1">Telegram Chat ID (opcional)</label>
+                            <input type="text" name="telegramChatId" class="form-control form-control-sm"
+                                   th:value="${editingDebtor?.telegramChatId}" placeholder="O usar /vincular">
+                        </div>
+                        <div class="col-3">
+                            <label class="form-label small mb-1">Riesgo</label>
+                            <select name="riskProfile" class="form-select form-select-sm">
+                                <option value="PUNTUAL" th:selected="${editingDebtor?.riskProfile == 'PUNTUAL'}">PUNTUAL</option>
+                                <option value="MODERADO" th:selected="${editingDebtor == null || editingDebtor.riskProfile == 'MODERADO'}">MODERADO</option>
+                                <option value="MOROSO" th:selected="${editingDebtor?.riskProfile == 'MOROSO'}">MOROSO</option>
+                            </select>
+                        </div>
+                        <div class="col-3">
+                            <label class="form-label small mb-1">Hora (0-23)</label>
+                            <input type="number" min="0" max="23" name="preferredContactHour" class="form-control form-control-sm"
+                                   th:value="${editingDebtor != null ? editingDebtor.preferredContactHour : 9}">
+                        </div>
+                    </div>
+                    <div class="mb-3">
+                        <label class="form-label small mb-1">Notas</label>
+                        <textarea name="notes" rows="2" class="form-control form-control-sm" th:text="${editingDebtor?.notes}"></textarea>
+                    </div>
+                    <div class="d-flex gap-2">
+                        <button type="submit" class="btn btn-primary btn-sm" th:text="${editingDebtor != null} ? 'Actualizar' : 'Guardar Cliente'">Guardar</button>
+                        <a th:if="${editingDebtor != null}" th:href="@{/debtors}" class="btn btn-outline-secondary btn-sm">Cancelar</a>
+                    </div>
+                </form>
+            </div>
+
+            <!-- Formulario Nueva Obligación -->
+            <div class="card p-3">
+                <h5>Registrar Obligación de Pago</h5>
+                <form th:action="@{/obligations/create}" method="post" class="mt-2">
+                    <div class="mb-2">
+                        <label class="form-label small mb-1">Cliente Deudor *</label>
+                        <select name="debtorId" class="form-select form-select-sm" required>
+                            <option value="">-- Seleccionar cliente --</option>
+                            <option th:each="d : ${debtors}" th:value="${d.id}"
+                                    th:selected="${selectedDebtorId != null && selectedDebtorId == d.id}"
+                                    th:text="${d.fullName + ' (' + d.documentNumber + ')'}"></option>
+                        </select>
+                    </div>
+                    <div class="mb-2">
+                        <label class="form-label small mb-1">Concepto *</label>
+                        <input type="text" name="concept" class="form-control form-control-sm" required placeholder="Ej. Cuota #5 Préstamo">
+                    </div>
+                    <div class="row g-2 mb-2">
+                        <div class="col-5">
+                            <label class="form-label small mb-1">Monto *</label>
+                            <input type="number" step="0.01" min="0.01" name="amount" class="form-control form-control-sm" required>
+                        </div>
+                        <div class="col-3">
+                            <label class="form-label small mb-1">Moneda</label>
+                            <input type="text" name="currency" class="form-control form-control-sm" value="USD">
+                        </div>
+                        <div class="col-4">
+                            <label class="form-label small mb-1">Vencimiento *</label>
+                            <input type="date" name="dueDate" class="form-control form-control-sm" required>
+                        </div>
+                    </div>
+                    <div class="mb-3">
+                        <label class="form-label small mb-1">Observaciones</label>
+                        <input type="text" name="notes" class="form-control form-control-sm">
+                    </div>
+                    <button type="submit" class="btn btn-success btn-sm">Crear Obligación</button>
+                </form>
+            </div>
+        </div>
+
+        <!-- Tablas de Deudores y Obligaciones -->
+        <div class="col-lg-8">
+            <div class="card p-3 mb-4">
+                <div class="d-flex flex-wrap justify-content-between align-items-center mb-3 gap-2">
+                    <h5 class="mb-0">Clientes Deudores</h5>
+                    <form th:action="@{/debtors}" method="get" class="d-flex gap-2">
+                        <input type="text" name="search" class="form-control form-control-sm" placeholder="Buscar nombre o documento" th:value="${search}">
+                        <button type="submit" class="btn btn-outline-primary btn-sm">Buscar</button>
+                        <a th:if="${search != null && !search.isBlank()}" th:href="@{/debtors}" class="btn btn-outline-secondary btn-sm">Limpiar</a>
+                    </form>
+                </div>
+                <div class="table-responsive">
+                    <table class="table table-hover align-middle table-sm mb-0">
+                        <thead class="table-light">
+                        <tr>
+                            <th>Cliente</th>
+                            <th>Contacto</th>
+                            <th>Telegram / Código</th>
+                            <th>Perfil IA</th>
+                            <th class="text-end">Acciones</th>
+                        </tr>
+                        </thead>
+                        <tbody>
+                        <tr th:if="${#lists.isEmpty(debtors)}">
+                            <td colspan="5" class="text-center text-muted py-3">No hay deudores registrados.</td>
+                        </tr>
+                        <tr th:each="d : ${debtors}">
+                            <td>
+                                <div class="fw-semibold" th:text="${d.fullName}">Nombre</div>
+                                <small class="text-muted" th:text="'Doc: ' + ${d.documentNumber}">Doc</small>
+                            </td>
+                            <td class="small">
+                                <div th:text="${d.email ?: '-'}">email</div>
+                                <div class="text-muted" th:text="${d.phone ?: '-'}">phone</div>
+                            </td>
+                            <td class="small">
+                                <div>Código: <span class="badge bg-light text-dark border" th:text="${d.linkCode}">PAY-1001</span></div>
+                                <div th:if="${d.telegramChatId != null}" class="text-success" th:text="'Chat: ' + ${d.telegramChatId}">Vinculado</div>
+                                <div th:unless="${d.telegramChatId != null}" class="text-muted">Sin vincular</div>
+                            </td>
+                            <td>
+                                <span class="badge"
+                                      th:classappend="${d.riskProfile == 'PUNTUAL'} ? 'bg-success' : (${d.riskProfile == 'MOROSO'} ? 'bg-danger' : 'bg-warning text-dark')"
+                                      th:text="${d.riskProfile}">MODERADO</span>
+                                <div class="small text-muted" th:text="'Hora: ' + ${d.preferredContactHour} + ':00'">9:00</div>
+                            </td>
+                            <td class="text-end">
+                                <div class="d-inline-flex gap-1 flex-wrap justify-content-end">
+                                    <a th:href="@{/debtors(selectedDebtorId=${d.id})}" class="btn btn-outline-secondary btn-sm">Ver Deudas</a>
+                                    <a th:href="@{/debtors(editId=${d.id})}" class="btn btn-outline-primary btn-sm">Editar</a>
+                                    <form th:action="@{/debtors/{id}/analyze-ai(id=${d.id})}" method="post" class="d-inline">
+                                        <button type="submit" class="btn btn-outline-info btn-sm" title="Analizar comportamiento con IA">IA</button>
+                                    </form>
+                                    <form th:action="@{/debtors/{id}/delete(id=${d.id})}" method="post" class="d-inline"
+                                          onsubmit="return confirm('¿Eliminar cliente y sus obligaciones?')">
+                                        <button type="submit" class="btn btn-outline-danger btn-sm">Eliminar</button>
+                                    </form>
+                                </div>
+                            </td>
+                        </tr>
+                        </tbody>
+                    </table>
+                </div>
+            </div>
+
+            <!-- Tabla de Obligaciones -->
+            <div class="card p-3">
+                <div class="d-flex justify-content-between align-items-center mb-3">
+                    <h5 class="mb-0">
+                        Obligaciones de Pago
+                        <span th:if="${selectedDebtorId != null}" class="badge bg-info text-dark">Filtrado por cliente</span>
+                    </h5>
+                    <a th:if="${selectedDebtorId != null}" th:href="@{/debtors}" class="btn btn-outline-secondary btn-sm">Ver todas</a>
+                </div>
+                <div class="table-responsive">
+                    <table class="table table-hover align-middle table-sm mb-0">
+                        <thead class="table-light">
+                        <tr>
+                            <th>#</th>
+                            <th>Deudor</th>
+                            <th>Concepto</th>
+                            <th>Monto</th>
+                            <th>Vence</th>
+                            <th>Estado</th>
+                            <th class="text-end">Acciones</th>
+                        </tr>
+                        </thead>
+                        <tbody>
+                        <tr th:if="${#lists.isEmpty(obligations)}">
+                            <td colspan="7" class="text-center text-muted py-3">Sin obligaciones registradas.</td>
+                        </tr>
+                        <tr th:each="ob : ${obligations}">
+                            <td th:text="${ob.id}">1</td>
+                            <td th:text="${ob.debtorName}">Nombre</td>
+                            <td th:text="${ob.concept}">Concepto</td>
+                            <td th:text="${ob.currency + ' ' + ob.amount}">USD 100</td>
+                            <td th:text="${ob.dueDate}">2026-01-01</td>
+                            <td>
+                                <span class="badge"
+                                      th:classappend="${ob.status == 'PAGADO'} ? 'bg-success' : (${ob.status == 'VENCIDO' || ob.status == 'INCUMPLIDO'} ? 'bg-danger' : (${ob.status == 'PRORROGA'} ? 'bg-info text-dark' : 'bg-warning text-dark'))"
+                                      th:text="${ob.status}">PENDIENTE</span>
+                            </td>
+                            <td class="text-end">
+                                <div class="d-inline-flex gap-1">
+                                    <form th:if="${ob.status != 'PAGADO'}" th:action="@{/obligations/{id}/pay(id=${ob.id})}" method="post" class="d-inline">
+                                        <button type="submit" class="btn btn-success btn-sm">Pagar</button>
+                                    </form>
+                                    <form th:if="${ob.status != 'PAGADO'}" th:action="@{/obligations/{id}/extend(id=${ob.id})}" method="post" class="d-inline">
+                                        <input type="hidden" name="extraDays" value="3">
+                                        <button type="submit" class="btn btn-outline-info btn-sm">+3 días</button>
+                                    </form>
+                                    <form th:action="@{/obligations/{id}/delete(id=${ob.id})}" method="post" class="d-inline"
+                                          onsubmit="return confirm('¿Eliminar obligación?')">
+                                        <button type="submit" class="btn btn-outline-danger btn-sm">X</button>
+                                    </form>
+                                </div>
+                            </td>
+                        </tr>
+                        </tbody>
+                    </table>
+                </div>
+            </div>
+        </div>
+    </div>
+</div>
+
+<th:block th:replace="~{fragments/layout :: scripts}"></th:block>
+</body>
+</html>

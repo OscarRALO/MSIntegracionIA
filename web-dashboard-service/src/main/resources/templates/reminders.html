@@ -1,0 +1,189 @@
+<!DOCTYPE html>
+<html lang="es" xmlns:th="http://www.thymeleaf.org">
+<head th:replace="~{fragments/layout :: head('Recordatorios y Reglas')}"></head>
+<body>
+<nav th:replace="~{fragments/layout :: navbar(${activePage})}"></nav>
+<div th:replace="~{fragments/layout :: alerts}"></div>
+
+<div class="container-fluid px-4 pb-5">
+    <div class="d-flex flex-wrap justify-content-between align-items-center mb-3 gap-2">
+        <div>
+            <h3 class="mb-0">Gestión Inteligente de Recordatorios</h3>
+            <small class="text-muted">Programación automática basada en reglas, personalización con Gemini AI y envío por Telegram</small>
+        </div>
+        <div class="d-flex gap-2">
+            <form th:action="@{/reminders/sync}" method="post">
+                <button class="btn btn-primary btn-sm" type="submit">Sincronizar con Obligaciones</button>
+            </form>
+            <form th:action="@{/reminders/process-due}" method="post">
+                <button class="btn btn-success btn-sm" type="submit">Despachar Vencidos Ahora</button>
+            </form>
+        </div>
+    </div>
+
+    <div class="row g-4">
+        <div class="col-lg-8">
+            <div class="card p-3">
+                <div class="d-flex flex-wrap justify-content-between align-items-center mb-3 gap-2">
+                    <h5 class="mb-0">Cola e Historial de Recordatorios</h5>
+                    <form th:action="@{/reminders}" method="get" class="d-flex gap-2">
+                        <select name="status" class="form-select form-select-sm" onchange="this.form.submit()">
+                            <option value="">Todos los estados</option>
+                            <option value="PROGRAMADO" th:selected="${selectedStatus == 'PROGRAMADO'}">PROGRAMADO</option>
+                            <option value="ENVIADO" th:selected="${selectedStatus == 'ENVIADO'}">ENVIADO</option>
+                            <option value="PAGADO" th:selected="${selectedStatus == 'PAGADO'}">PAGADO</option>
+                            <option value="PRORROGA" th:selected="${selectedStatus == 'PRORROGA'}">PRORROGA</option>
+                            <option value="ERROR" th:selected="${selectedStatus == 'ERROR'}">ERROR</option>
+                            <option value="CANCELADO" th:selected="${selectedStatus == 'CANCELADO'}">CANCELADO</option>
+                        </select>
+                    </form>
+                </div>
+
+                <div class="table-responsive">
+                    <table class="table table-hover align-middle table-sm mb-0">
+                        <thead class="table-light">
+                        <tr>
+                            <th>Cliente / Obligación</th>
+                            <th>Fase / Programado</th>
+                            <th>Mensaje IA / Recomendación</th>
+                            <th>Estado</th>
+                            <th class="text-end">Acciones</th>
+                        </tr>
+                        </thead>
+                        <tbody>
+                        <tr th:if="${#lists.isEmpty(reminders)}">
+                            <td colspan="5" class="text-center text-muted py-4">
+                                No hay recordatorios aún. Haz clic en <strong>Sincronizar con Obligaciones</strong> o crea uno manual.
+                            </td>
+                        </tr>
+                        <tr th:each="r : ${reminders}">
+                            <td class="small">
+                                <div class="fw-semibold" th:text="${r.debtorName}">Cliente</div>
+                                <div th:text="${r.concept + ' (' + r.currency + ' ' + r.amount + ')'}">Concepto</div>
+                                <div class="text-muted" th:text="'Vence: ' + ${r.dueDate} + (${r.telegramChatId != null} ? ' · Chat ' + ${r.telegramChatId} : ' · Sin Telegram')">Vence</div>
+                            </td>
+                            <td class="small">
+                                <span class="badge bg-secondary" th:text="${r.phase}">FASE</span>
+                                <div class="mt-1" th:text="${#temporals.format(r.scheduledFor, 'yyyy-MM-dd HH:mm')}">2026-01-01 09:00</div>
+                                <div class="text-muted" th:text="'Intentos: ' + ${r.attempts}">0</div>
+                            </td>
+                            <td class="small" style="max-width: 320px;">
+                                <div th:if="${r.generatedMessage != null}" class="pre-wrap" th:text="${r.generatedMessage}">Mensaje</div>
+                                <div th:unless="${r.generatedMessage != null}" class="text-muted fst-italic">Se generará automáticamente al enviar</div>
+                                <div th:if="${r.aiRecommendation != null}" class="text-info mt-1" th:text="${r.aiRecommendation}">Rec IA</div>
+                                <div th:if="${r.lastError != null}" class="text-danger mt-1" th:text="'Error: ' + ${r.lastError}">Error</div>
+                            </td>
+                            <td>
+                                <span class="badge"
+                                      th:classappend="${r.status == 'ENVIADO' || r.status == 'PAGADO'} ? 'bg-success' : (${r.status == 'ERROR'} ? 'bg-danger' : (${r.status == 'CANCELADO'} ? 'bg-secondary' : 'bg-primary'))"
+                                      th:text="${r.status}">PROGRAMADO</span>
+                            </td>
+                            <td class="text-end">
+                                <div class="d-inline-flex flex-column gap-1">
+                                    <form th:action="@{/reminders/{id}/generate-ai(id=${r.id})}" method="post">
+                                        <button type="submit" class="btn btn-outline-info btn-sm w-100">Redactar IA</button>
+                                    </form>
+                                    <form th:if="${r.status != 'PAGADO' && r.status != 'CANCELADO'}" th:action="@{/reminders/{id}/send-now(id=${r.id})}" method="post">
+                                        <button type="submit" class="btn btn-success btn-sm w-100">Enviar Ya</button>
+                                    </form>
+                                    <form th:if="${r.status == 'PROGRAMADO'}" th:action="@{/reminders/{id}/cancel(id=${r.id})}" method="post">
+                                        <button type="submit" class="btn btn-outline-secondary btn-sm w-100">Cancelar</button>
+                                    </form>
+                                    <form th:action="@{/reminders/{id}/delete(id=${r.id})}" method="post"
+                                          onsubmit="return confirm('¿Eliminar recordatorio?')">
+                                        <button type="submit" class="btn btn-outline-danger btn-sm w-100">Eliminar</button>
+                                    </form>
+                                </div>
+                            </td>
+                        </tr>
+                        </tbody>
+                    </table>
+                </div>
+            </div>
+        </div>
+
+        <!-- Programar manual y Reglas -->
+        <div class="col-lg-4">
+            <div class="card p-3 mb-4">
+                <h5>Programar Recordatorio Manual</h5>
+                <form th:action="@{/reminders/create}" method="post" class="mt-2">
+                    <div class="mb-2">
+                        <label class="form-label small mb-1">Obligación *</label>
+                        <select name="obligationId" class="form-select form-select-sm" required>
+                            <option value="">-- Seleccionar obligación --</option>
+                            <option th:each="ob : ${obligations}" th:if="${ob.status != 'PAGADO'}" th:value="${ob.id}"
+                                    th:text="'#' + ${ob.id} + ' - ' + ${ob.debtorName} + ' (' + ${ob.concept} + ')'"></option>
+                        </select>
+                    </div>
+                    <div class="row g-2 mb-2">
+                        <div class="col-5">
+                            <label class="form-label small mb-1">Fase</label>
+                            <select name="phase" class="form-select form-select-sm">
+                                <option value="PERSONALIZADO">PERSONALIZADO</option>
+                                <option value="PRE_VENCIMIENTO">PRE_VENCIMIENTO</option>
+                                <option value="DIA_VENCIMIENTO">DIA_VENCIMIENTO</option>
+                                <option value="MORA_TEMPRANA">MORA_TEMPRANA</option>
+                                <option value="MORA_CRITICA">MORA_CRITICA</option>
+                            </select>
+                        </div>
+                        <div class="col-7">
+                            <label class="form-label small mb-1">Fecha y hora *</label>
+                            <input type="datetime-local" name="scheduledFor" class="form-control form-control-sm" required>
+                        </div>
+                    </div>
+                    <div class="mb-3">
+                        <label class="form-label small mb-1">Mensaje personalizado (vacío = usar Gemini AI)</label>
+                        <textarea name="customMessage" rows="2" class="form-control form-control-sm"></textarea>
+                    </div>
+                    <button type="submit" class="btn btn-primary btn-sm">Programar Recordatorio</button>
+                </form>
+            </div>
+
+            <div class="card p-3">
+                <h5>Reglas de Automatización</h5>
+                <p class="small text-muted">Configura alertas antes (&lt; 0), durante (0) y después (&gt; 0) del vencimiento.</p>
+                <ul class="list-group list-group-flush mb-3">
+                    <li th:each="rule : ${rules}" class="list-group-item px-0 d-flex justify-content-between align-items-center">
+                        <div class="small">
+                            <div class="fw-semibold" th:text="${rule.name}">Regla</div>
+                            <span class="text-muted" th:text="${rule.phase + ' · Offset: ' + rule.daysOffset + ' días · ' + rule.defaultHour + ':00h'}">Info</span>
+                        </div>
+                        <form th:action="@{/reminder-rules/{id}/toggle(id=${rule.id})}" method="post">
+                            <button type="submit" class="btn btn-sm"
+                                    th:classappend="${rule.enabled} ? 'btn-success' : 'btn-outline-secondary'"
+                                    th:text="${rule.enabled} ? 'Activa' : 'Inactiva'">Activa</button>
+                        </form>
+                    </li>
+                </ul>
+
+                <form th:action="@{/reminder-rules/create}" method="post" class="border-top pt-3">
+                    <h6 class="small fw-bold">Nueva Regla</h6>
+                    <div class="mb-2">
+                        <input type="text" name="name" class="form-control form-control-sm" placeholder="Nombre de la regla" required>
+                    </div>
+                    <div class="row g-2 mb-2">
+                        <div class="col-6">
+                            <select name="phase" class="form-select form-select-sm">
+                                <option value="PRE_VENCIMIENTO">PRE_VENCIMIENTO</option>
+                                <option value="DIA_VENCIMIENTO">DIA_VENCIMIENTO</option>
+                                <option value="MORA_TEMPRANA">MORA_TEMPRANA</option>
+                                <option value="MORA_CRITICA">MORA_CRITICA</option>
+                            </select>
+                        </div>
+                        <div class="col-3">
+                            <input type="number" name="daysOffset" class="form-control form-control-sm" placeholder="Días" required value="-1">
+                        </div>
+                        <div class="col-3">
+                            <input type="number" min="7" max="21" name="defaultHour" class="form-control form-control-sm" value="10">
+                        </div>
+                    </div>
+                    <button type="submit" class="btn btn-outline-primary btn-sm w-100">Agregar Regla</button>
+                </form>
+            </div>
+        </div>
+    </div>
+</div>
+
+<th:block th:replace="~{fragments/layout :: scripts}"></th:block>
+</body>
+</html>

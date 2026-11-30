@@ -1,0 +1,153 @@
+<!DOCTYPE html>
+<html lang="es" xmlns:th="http://www.thymeleaf.org">
+<head th:replace="~{fragments/layout :: head('Panel Principal')}"></head>
+<body>
+<nav th:replace="~{fragments/layout :: navbar(${activePage})}"></nav>
+<div th:replace="~{fragments/layout :: alerts}"></div>
+
+<div class="container-fluid px-4 pb-5">
+    <div class="d-flex flex-wrap justify-content-between align-items-center mb-3 gap-2">
+        <div>
+            <h3 class="mb-0">Panel de Seguimiento y Monitoreo</h3>
+            <small class="text-muted">Vista centralizada de obligaciones, automatización con Gemini AI y notificaciones por Telegram</small>
+        </div>
+        <div class="d-flex gap-2 flex-wrap">
+            <form th:action="@{/actions/refresh-overdue}" method="post">
+                <button class="btn btn-outline-warning btn-sm" type="submit">Actualizar Vencidos</button>
+            </form>
+            <form th:action="@{/reminders/sync}" method="post">
+                <input type="hidden" name="back" value="/">
+                <button class="btn btn-primary btn-sm" type="submit">Sincronizar Recordatorios</button>
+            </form>
+            <form th:action="@{/reminders/process-due}" method="post">
+                <input type="hidden" name="back" value="/">
+                <button class="btn btn-success btn-sm" type="submit">Procesar Cola Pendiente</button>
+            </form>
+        </div>
+    </div>
+
+    <!-- KPIs -->
+    <div class="row g-3 mb-4">
+        <div class="col-md-3 col-sm-6">
+            <div class="card p-3">
+                <div class="text-muted small">Monto Pendiente Total</div>
+                <div class="kpi-value text-primary" th:text="'$' + ${totalPendingAmount}">$0.00</div>
+                <div class="small text-muted">
+                    <span th:text="${debtorCount}">0</span> deudores ·
+                    <span th:text="${linkedTelegramCount}">0</span> con Telegram vinculado
+                </div>
+            </div>
+        </div>
+        <div class="col-md-3 col-sm-6">
+            <div class="card p-3">
+                <div class="text-muted small">Estado de Obligaciones</div>
+                <div class="kpi-value">
+                    <span class="text-warning" th:text="${pendingCount}">0</span> /
+                    <span class="text-danger" th:text="${overdueCount}">0</span> /
+                    <span class="text-success" th:text="${paidCount}">0</span>
+                </div>
+                <div class="small text-muted">Pendientes / Vencidas / Pagadas</div>
+            </div>
+        </div>
+        <div class="col-md-3 col-sm-6">
+            <div class="card p-3">
+                <div class="text-muted small">Recordatorios</div>
+                <div class="kpi-value">
+                    <span class="text-info" th:text="${scheduledReminders}">0</span>
+                    <small class="fs-6 text-muted">prog.</small> ·
+                    <span class="text-success" th:text="${sentReminders}">0</span>
+                    <small class="fs-6 text-muted">env.</small>
+                </div>
+                <div class="small text-muted"><a th:href="@{/reminders}">Gestionar programación &rarr;</a></div>
+            </div>
+        </div>
+        <div class="col-md-3 col-sm-6">
+            <div class="card p-3">
+                <div class="text-muted small">Trazabilidad Telegram</div>
+                <div class="kpi-value">
+                    <span class="text-success" th:text="${trackingSummary.sentCount}">0</span>
+                    <small class="fs-6 text-muted">env.</small> ·
+                    <span class="text-primary" th:text="${trackingSummary.inboundRepliesCount}">0</span>
+                    <small class="fs-6 text-muted">resp.</small>
+                </div>
+                <div class="small text-muted">
+                    Errores: <span class="text-danger fw-semibold" th:text="${trackingSummary.failedCount}">0</span> ·
+                    IA: <span th:text="${trackingSummary.aiGeneratedCount}">0</span>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <div class="row g-4">
+        <!-- Estado Microservicios -->
+        <div class="col-lg-4">
+            <div class="card p-3 h-100">
+                <h5 class="mb-3">Estado de Microservicios</h5>
+                <ul class="list-group list-group-flush mb-3">
+                    <li th:each="svc : ${servicesHealth}" class="list-group-item d-flex justify-content-between align-items-center px-0">
+                        <span th:text="${svc.name}">service</span>
+                        <span th:if="${svc.up}" class="badge bg-success">UP</span>
+                        <span th:unless="${svc.up}" class="badge bg-danger">DOWN</span>
+                    </li>
+                </ul>
+                <div class="border-top pt-3 small">
+                    <div class="mb-1">
+                        <strong>Gemini AI:</strong>
+                        <span th:if="${aiStatus.geminiConfigured}" class="badge bg-success" th:text="'Activo (' + ${aiStatus.model} + ')'">Activo</span>
+                        <span th:unless="${aiStatus.geminiConfigured}" class="badge bg-secondary">Modo Reglas Locales (sin GEMINI_API_KEY)</span>
+                    </div>
+                    <div>
+                        <strong>Telegram Bot:</strong>
+                        <span th:if="${botStatus.tokenConfigured}" class="badge bg-success" th:text="'Token OK ' + ${botStatus.botUsername}">OK</span>
+                        <span th:unless="${botStatus.tokenConfigured}" class="badge bg-secondary">Sin Token (Simulador disponible)</span>
+                    </div>
+                </div>
+            </div>
+        </div>
+
+        <!-- Obligaciones recientes -->
+        <div class="col-lg-8">
+            <div class="card p-3 h-100">
+                <div class="d-flex justify-content-between align-items-center mb-3">
+                    <h5 class="mb-0">Obligaciones de Pago Recientes</h5>
+                    <a class="btn btn-outline-primary btn-sm" th:href="@{/debtors}">Ver CRUD completo</a>
+                </div>
+                <div class="table-responsive">
+                    <table class="table table-hover align-middle mb-0">
+                        <thead class="table-light">
+                        <tr>
+                            <th>#</th>
+                            <th>Cliente</th>
+                            <th>Concepto</th>
+                            <th>Monto</th>
+                            <th>Vencimiento</th>
+                            <th>Estado</th>
+                        </tr>
+                        </thead>
+                        <tbody>
+                        <tr th:if="${#lists.isEmpty(obligations)}">
+                            <td colspan="6" class="text-center text-muted py-3">Sin obligaciones registradas.</td>
+                        </tr>
+                        <tr th:each="ob : ${obligations}">
+                            <td th:text="${ob.id}">1</td>
+                            <td th:text="${ob.debtorName}">Cliente</td>
+                            <td th:text="${ob.concept}">Concepto</td>
+                            <td th:text="${ob.currency + ' ' + ob.amount}">USD 100</td>
+                            <td th:text="${ob.dueDate}">2026-01-01</td>
+                            <td>
+                                <span class="badge"
+                                      th:classappend="${ob.status == 'PAGADO'} ? 'bg-success' : (${ob.status == 'VENCIDO' || ob.status == 'INCUMPLIDO'} ? 'bg-danger' : (${ob.status == 'PRORROGA'} ? 'bg-info text-dark' : 'bg-warning text-dark'))"
+                                      th:text="${ob.status}">PENDIENTE</span>
+                            </td>
+                        </tr>
+                        </tbody>
+                    </table>
+                </div>
+            </div>
+        </div>
+    </div>
+</div>
+
+<th:block th:replace="~{fragments/layout :: scripts}"></th:block>
+</body>
+</html>

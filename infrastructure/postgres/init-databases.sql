@@ -1,0 +1,5 @@
+CREATE DATABASE debtor_db;
+CREATE DATABASE reminder_db;
+CREATE DATABASE ai_db;
+CREATE DATABASE telegram_db;
+CREATE DATABASE tracking_db;
