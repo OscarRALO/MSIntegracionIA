@@ -1,9 +1,14 @@
 package com.cobranza.reminder.client;
 
 import com.cobranza.reminder.dto.ReminderDtos.AiMessageResponse;
+import com.cobranza.reminder.dto.ReminderDtos.BehaviorAnalysisRequest;
+import com.cobranza.reminder.dto.ReminderDtos.BehaviorAnalysisResponse;
+import com.cobranza.reminder.dto.ReminderDtos.InteractionCounts;
 import com.cobranza.reminder.dto.ReminderDtos.ObligationDto;
+import com.cobranza.reminder.dto.ReminderDtos.TelegramReply;
 import com.cobranza.reminder.dto.ReminderDtos.TelegramSendResponse;
 import com.cobranza.reminder.model.PaymentReminder;
+import com.cobranza.reminder.model.ReminderPhase;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Value;
@@ -37,31 +42,58 @@ public class ReminderClients {
         this.telegramClient = RestClient.builder().baseUrl(telegramUrl).build();
     }
 
-    public List<ObligationDto> fetchActiveObligations() {
-        try {
-            List<ObligationDto> list = debtorClient.get()
-                    .uri("/api/obligations/active")
-                    .retrieve()
-                    .body(new ParameterizedTypeReference<>() {
-                    });
-            return list != null ? list : List.of();
-        } catch (Exception ex) {
-            log.warn("No se pudieron consultar obligaciones activas: {}", ex.getMessage());
-            return List.of();
-        }
-    }
-
-    public List<ObligationDto> fetchAllObligations() {
+    public Optional<List<ObligationDto>> fetchAllObligations() {
         try {
             List<ObligationDto> list = debtorClient.get()
                     .uri("/api/obligations")
                     .retrieve()
                     .body(new ParameterizedTypeReference<>() {
                     });
-            return list != null ? list : List.of();
+            return Optional.ofNullable(list);
         } catch (Exception ex) {
             log.warn("No se pudieron consultar obligaciones: {}", ex.getMessage());
-            return List.of();
+            return Optional.empty();
+        }
+    }
+
+    public InteractionCounts fetchInteractionCounts(Long debtorId) {
+        try {
+            InteractionCounts counts = trackingClient.get()
+                    .uri("/api/tracking/debtors/{id}/counts", debtorId)
+                    .retrieve().body(InteractionCounts.class);
+            if (counts != null) {
+                return counts;
+            }
+        } catch (Exception ex) {
+            log.warn("No se pudo consultar el historial de interacciones del cliente {}", debtorId);
+        }
+        return new InteractionCounts(0, 0);
+    }
+
+    public List<TelegramReply> fetchRecentReplies(Long debtorId) {
+        try {
+            List<TelegramReply> replies = trackingClient.get()
+                    .uri("/api/tracking/logs?debtorId={id}&direction=INBOUND&status=RECEIVED&limit=20", debtorId)
+                    .retrieve().body(new ParameterizedTypeReference<>() {});
+            if (replies != null) {
+                return replies.stream().limit(20).toList();
+            }
+        } catch (Exception ex) {
+            log.warn("No se pudo consultar el horario de respuestas del cliente {}", debtorId);
+        }
+        return List.of();
+    }
+
+    public Optional<BehaviorAnalysisResponse> analyzeBehavior(BehaviorAnalysisRequest request) {
+        try {
+            return Optional.ofNullable(aiClient.post()
+                    .uri("/api/ai/analyze-behavior")
+                    .contentType(MediaType.APPLICATION_JSON)
+                    .body(request)
+                    .retrieve().body(BehaviorAnalysisResponse.class));
+        } catch (Exception ex) {
+            log.warn("No se pudo analizar el comportamiento del cliente {}", request.debtorId());
+            return Optional.empty();
         }
     }
 
@@ -82,8 +114,11 @@ public class ReminderClients {
             Map<String, Object> payload = new HashMap<>();
             payload.put("debtorId", reminder.getDebtorId());
             payload.put("debtorName", reminder.getDebtorName());
-            payload.put("riskProfile", obligation != null ? obligation.debtorRiskProfile() : "MODERADO");
-            payload.put("preferredContactHour", obligation != null ? obligation.debtorPreferredHour() : 9);
+            String plannedRisk = reminder.getStrategyRiskProfile();
+            payload.put("riskProfile", plannedRisk != null ? plannedRisk
+                    : obligation != null ? obligation.debtorRiskProfile() : "MODERADO");
+            Integer hour = obligation != null ? obligation.debtorPreferredHour() : null;
+            payload.put("preferredContactHour", plannedRisk != null ? Integer.valueOf(reminder.getScheduledFor().getHour()) : hour);
             payload.put("obligationId", reminder.getObligationId());
             payload.put("concept", reminder.getConcept());
             payload.put("amount", reminder.getAmount());
@@ -106,11 +141,14 @@ public class ReminderClients {
             log.warn("Error invocando ai-service para reminderId={}: {}", reminder.getId(), ex.getMessage());
         }
 
-        String fallback = String.format(
-                "Hola %s, te recordamos tu compromiso '%s' por %s %s con fecha de vencimiento %s. Responde 'YA PAGUE' o /estado.",
-                reminder.getDebtorName(), reminder.getConcept(), reminder.getCurrency(), reminder.getAmount(), reminder.getDueDate()
-        );
-        return new AiMessageResponse(fallback, "AMIGABLE", 9, "Plantilla de respaldo local", false, "LOCAL_FALLBACK");
+        boolean overdue = reminder.getPhase() == ReminderPhase.MORA_TEMPRANA
+                || reminder.getPhase() == ReminderPhase.MORA_CRITICA;
+        String detail = overdue ? "sigue pendiente desde su vencimiento del" : "vence el";
+        String fallback = "Hola %s, tu compromiso '%s' por %s %s %s %s. Puedes consultar los detalles con /estado."
+                .formatted(reminder.getDebtorName(), reminder.getConcept(), reminder.getCurrency(),
+                        reminder.getAmount(), detail, reminder.getDueDate());
+        return new AiMessageResponse(fallback, overdue ? "RECORDATORIO_FORMAL" : "AMIGABLE",
+                reminder.getScheduledFor().getHour(), "Plantilla de respaldo local", false, "LOCAL_FALLBACK");
     }
 
     public TelegramSendResponse sendTelegram(String chatId, String message) {

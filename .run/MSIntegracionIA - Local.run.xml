@@ -1,0 +1,11 @@
+<component name="ProjectRunConfigurationManager">
+  <configuration default="false" name="MSIntegracionIA - Local" type="CompoundRunConfigurationType">
+    <toRun name="ai-service (Local)" type="SpringBootApplicationConfigurationType" />
+    <toRun name="debtor-service (Local)" type="SpringBootApplicationConfigurationType" />
+    <toRun name="notification-tracking-service (Local)" type="SpringBootApplicationConfigurationType" />
+    <toRun name="reminder-service (Local)" type="SpringBootApplicationConfigurationType" />
+    <toRun name="telegram-service (Local)" type="SpringBootApplicationConfigurationType" />
+    <toRun name="web-dashboard-service (Local)" type="SpringBootApplicationConfigurationType" />
+    <method v="2" />
+  </configuration>
+</component>

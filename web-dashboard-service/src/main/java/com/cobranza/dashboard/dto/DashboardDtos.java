@@ -78,6 +78,7 @@ public class DashboardDtos {
             String status,
             String generatedMessage,
             String aiRecommendation,
+            String strategySummary,
             int attempts,
             Instant lastSentAt,
             String lastError

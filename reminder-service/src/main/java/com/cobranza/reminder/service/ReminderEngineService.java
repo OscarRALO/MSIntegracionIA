@@ -2,7 +2,11 @@ package com.cobranza.reminder.service;
 
 import com.cobranza.reminder.client.ReminderClients;
 import com.cobranza.reminder.dto.ReminderDtos.AiMessageResponse;
+import com.cobranza.reminder.dto.ReminderDtos.BehaviorAnalysisRequest;
+import com.cobranza.reminder.dto.ReminderDtos.BehaviorAnalysisResponse;
 import com.cobranza.reminder.dto.ReminderDtos.CreateReminderRequest;
+import com.cobranza.reminder.dto.ReminderDtos.Frequency;
+import com.cobranza.reminder.dto.ReminderDtos.InteractionCounts;
 import com.cobranza.reminder.dto.ReminderDtos.ObligationDto;
 import com.cobranza.reminder.dto.ReminderDtos.ReminderResponse;
 import com.cobranza.reminder.dto.ReminderDtos.ReminderRuleRequest;
@@ -11,9 +15,11 @@ import com.cobranza.reminder.dto.ReminderDtos.TelegramSendResponse;
 import com.cobranza.reminder.dto.ReminderDtos.UpdateReminderRequest;
 import com.cobranza.reminder.model.PaymentReminder;
 import com.cobranza.reminder.model.ReminderPhase;
+import com.cobranza.reminder.model.ReminderPlan;
 import com.cobranza.reminder.model.ReminderRule;
 import com.cobranza.reminder.model.ReminderStatus;
 import com.cobranza.reminder.repository.PaymentReminderRepository;
+import com.cobranza.reminder.repository.ReminderPlanRepository;
 import com.cobranza.reminder.repository.ReminderRuleRepository;
 import org.springframework.http.HttpStatus;
 import org.springframework.scheduling.annotation.Scheduled;
@@ -21,27 +27,42 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.server.ResponseStatusException;
 
+import java.math.BigDecimal;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.LocalTime;
+import java.time.ZoneId;
+import java.util.Comparator;
+import java.util.EnumSet;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Optional;
+import java.util.Set;
 import java.util.stream.Collectors;
 
 @Service
 @Transactional
 public class ReminderEngineService {
 
+    private static final ZoneId COLLECTION_ZONE = ZoneId.of("America/Lima");
+    private static final Set<String> ACTIVE_STATUSES = Set.of("PENDIENTE", "VENCIDO", "PRORROGA");
+    private static final List<ReminderStatus> OPEN_STATUSES = List.of(
+            ReminderStatus.PROGRAMADO, ReminderStatus.ENVIADO, ReminderStatus.ERROR, ReminderStatus.PRORROGA);
+
     private final PaymentReminderRepository reminderRepository;
+    private final ReminderPlanRepository planRepository;
     private final ReminderRuleRepository ruleRepository;
     private final ReminderClients clients;
 
     public ReminderEngineService(PaymentReminderRepository reminderRepository,
+                                 ReminderPlanRepository planRepository,
                                  ReminderRuleRepository ruleRepository,
                                  ReminderClients clients) {
         this.reminderRepository = reminderRepository;
+        this.planRepository = planRepository;
         this.ruleRepository = ruleRepository;
         this.clients = clients;
     }
@@ -64,7 +85,8 @@ public class ReminderEngineService {
 
     @Transactional(readOnly = true)
     public ReminderResponse findById(Long id) {
-        return ReminderResponse.from(getReminderEntity(id));
+        return ReminderResponse.from(reminderRepository.findById(id)
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Recordatorio no encontrado: " + id)));
     }
 
     public ReminderResponse createManual(CreateReminderRequest req) {
@@ -76,6 +98,7 @@ public class ReminderEngineService {
                 req.phase() != null ? req.phase() : ReminderPhase.PERSONALIZADO,
                 req.scheduledFor()
         );
+        reminder.setAutomatic(false);
         if (req.customMessage() != null && !req.customMessage().isBlank()) {
             reminder.setGeneratedMessage(req.customMessage().trim());
         }
@@ -108,7 +131,8 @@ public class ReminderEngineService {
     public ReminderResponse generateAiDraft(Long id) {
         PaymentReminder reminder = getReminderEntity(id);
         ObligationDto ob = clients.fetchObligationById(reminder.getObligationId()).orElse(null);
-        if (ob != null) {
+        if (ob != null && reminder.getDebtorId().equals(ob.debtorId())
+                && (!reminder.isAutomatic() || matchesObligation(reminder, ob))) {
             syncSnapshot(reminder, ob);
         }
         AiMessageResponse ai = clients.generateAiMessage(reminder, ob);
@@ -119,89 +143,222 @@ public class ReminderEngineService {
 
     public ReminderResponse sendNow(Long id) {
         PaymentReminder reminder = getReminderEntity(id);
+        if (reminder.getStatus() == ReminderStatus.CANCELADO || reminder.getStatus() == ReminderStatus.PAGADO
+                || reminder.isAutomatic() && reminder.getStatus() == ReminderStatus.ENVIADO) {
+            return ReminderResponse.from(reminder);
+        }
         return ReminderResponse.from(dispatchReminder(reminder));
     }
 
+    @Scheduled(fixedDelayString = "${app.reminder-sync-delay-ms:60000}",
+            initialDelayString = "${app.reminder-sync-initial-delay-ms:15000}")
     public Map<String, Integer> syncFromObligations() {
-        List<ObligationDto> activeObligations = clients.fetchActiveObligations();
+        Optional<List<ObligationDto>> fetched = clients.fetchAllObligations();
+        if (fetched.isEmpty()) {
+            return Map.of("createdReminders", 0, "reconciledCount", 0);
+        }
+
+        List<ObligationDto> obligations = fetched.get();
+        Map<Long, ObligationDto> byId = obligations.stream()
+                .collect(Collectors.toMap(ObligationDto::id, o -> o));
+        Map<Long, List<ObligationDto>> byDebtor = obligations.stream()
+                .collect(Collectors.groupingBy(ObligationDto::debtorId));
+        Map<Long, List<PaymentReminder>> remindersByObligation = reminderRepository.findByStatusIn(OPEN_STATUSES)
+                .stream().collect(Collectors.groupingBy(PaymentReminder::getObligationId));
+        Map<Long, ReminderPlan> plans = planRepository.findAll().stream()
+                .collect(Collectors.toMap(ReminderPlan::getObligationId, p -> p));
         List<ReminderRule> rules = ruleRepository.findByEnabledTrueOrderByDaysOffsetAsc();
+        String ruleContext = rules.stream()
+                .map(rule -> "%s:%s:%s:%s".formatted(rule.getId(), rule.getPhase(), rule.getDaysOffset(), rule.getDefaultHour()))
+                .sorted().collect(Collectors.joining(","));
+        Map<Long, BehaviorAnalysisResponse> strategies = new HashMap<>();
+        int reconciled = reconcileStatuses(byId, remindersByObligation, plans, ruleContext);
+
         int created = 0;
-
-        LocalDateTime now = LocalDateTime.now();
-        for (ObligationDto ob : activeObligations) {
-            for (ReminderRule rule : rules) {
-                if (reminderRepository.existsByObligationIdAndPhase(ob.id(), rule.getPhase())) {
-                    continue;
-                }
-                int targetHour = ob.debtorPreferredHour() != null ? ob.debtorPreferredHour() : rule.getDefaultHour();
-                targetHour = Math.max(7, Math.min(21, targetHour));
-
-                LocalDate targetDate = ob.dueDate().plusDays(rule.getDaysOffset());
-                LocalDateTime scheduledFor = LocalDateTime.of(targetDate, LocalTime.of(targetHour, 0));
-
-                if (rule.getDaysOffset() < 0 && targetDate.isBefore(LocalDate.now())) {
-                    // Si la regla preventiva ya quedó atrás pero la obligación sigue activa y vence pronto,
-                    // no creamos un aviso preventivo vencido salvo que falte poco para la fecha de vencimiento.
-                    if (ob.dueDate().isBefore(LocalDate.now())) {
-                        continue;
-                    }
-                    scheduledFor = now.plusMinutes(5);
-                } else if (scheduledFor.isBefore(now)) {
-                    scheduledFor = now;
-                }
-
-                PaymentReminder reminder = buildFromObligation(ob, rule.getPhase(), scheduledFor);
-                reminderRepository.save(reminder);
-                created++;
+        LocalDate today = LocalDate.now(COLLECTION_ZONE);
+        for (ObligationDto ob : obligations) {
+            ReminderPlan plan = plans.get(ob.id());
+            String context = planningContext(ob, ruleContext);
+            if (!ACTIVE_STATUSES.contains(ob.status()) || (plan != null && plan.matches(ob.debtorId(), ob.dueDate(), context))) {
+                continue;
+            }
+            BehaviorAnalysisResponse strategy = strategies.computeIfAbsent(ob.debtorId(),
+                    id -> analyzeStrategy(ob, byDebtor.get(id), today));
+            List<PaymentReminder> existing = remindersByObligation.getOrDefault(ob.id(), List.of());
+            created += schedulePlan(ob, strategy, rules, existing, today);
+            if (plan == null) {
+                planRepository.save(new ReminderPlan(ob.id(), ob.debtorId(), ob.dueDate(), context));
+            } else {
+                plan.revise(ob.debtorId(), ob.dueDate(), context);
             }
         }
-        int reconciled = reconcileStatuses();
         return Map.of("createdReminders", created, "reconciledCount", reconciled);
     }
 
-    @Scheduled(fixedDelay = 60_000)
+    private String planningContext(ObligationDto obligation, String ruleContext) {
+        return "%s:%s:%s:%s".formatted(obligation.debtorRiskProfile(), obligation.debtorPreferredHour(),
+                "PRORROGA".equals(obligation.status()), ruleContext);
+    }
+
+    private BehaviorAnalysisResponse analyzeStrategy(ObligationDto ob, List<ObligationDto> history, LocalDate today) {
+        InteractionCounts counts = clients.fetchInteractionCounts(ob.debtorId());
+        List<ObligationDto> paid = history.stream().filter(item -> "PAGADO".equals(item.status())).toList();
+        List<ObligationDto> recentPayments = paid.stream()
+                .filter(item -> item.paidAt() != null)
+                .sorted(Comparator.comparing(ObligationDto::paidAt).reversed())
+                .limit(3)
+                .toList();
+        long late = recentPayments.stream()
+                .filter(item -> item.paidAt().atZone(COLLECTION_ZONE).toLocalDate().isAfter(item.dueDate()))
+                .count();
+        long overdue = history.stream()
+                .filter(item -> "INCUMPLIDO".equals(item.status())
+                        || ACTIVE_STATUSES.contains(item.status()) && item.dueDate().isBefore(today))
+                .count();
+        BigDecimal pendingAmount = history.stream().filter(item -> ACTIVE_STATUSES.contains(item.status()))
+                .map(ObligationDto::amount).reduce(BigDecimal.ZERO, BigDecimal::add);
+        Integer replyHour = counts.inboundCount() >= 3 ? findCommonReplyHour(ob.debtorId()) : null;
+        BehaviorAnalysisRequest request = new BehaviorAnalysisRequest(ob.debtorId(), ob.debtorName(), ob.debtorRiskProfile(),
+                history.size(), paid.size(), history.size() - paid.size() - overdue, overdue, pendingAmount,
+                counts.outboundCount(), counts.inboundCount(), recentPayments.size(), late, ob.debtorPreferredHour(), replyHour);
+        return clients.analyzeBehavior(request)
+                .filter(result -> result.recommendedFrequency() != null
+                        && Set.of("PUNTUAL", "MODERADO", "MOROSO").contains(
+                                Objects.toString(result.recommendedRiskProfile(), "")))
+                .orElseGet(() -> fallbackStrategy(request));
+    }
+
+    private Integer findCommonReplyHour(Long debtorId) {
+        Map<Integer, Long> byHour = clients.fetchRecentReplies(debtorId).stream()
+                .filter(reply -> reply.createdAt() != null)
+                .map(reply -> reply.createdAt().atZone(COLLECTION_ZONE).getHour())
+                .filter(hour -> hour >= 7 && hour <= 21)
+                .collect(Collectors.groupingBy(hour -> hour, Collectors.counting()));
+        return byHour.entrySet().stream()
+                .filter(entry -> entry.getValue() >= 3)
+                .max(Map.Entry.<Integer, Long>comparingByValue().thenComparing(Map.Entry::getKey))
+                .map(Map.Entry::getKey)
+                .orElse(null);
+    }
+
+    private BehaviorAnalysisResponse fallbackStrategy(BehaviorAnalysisRequest request) {
+        Frequency frequency = Frequency.MEDIA;
+        if (request.recentLateCount() >= 2 || request.overdueCount() >= 2
+                || (request.recentPaidCount() < 3 && "MOROSO".equals(request.currentRiskProfile()))) {
+            frequency = Frequency.ALTA;
+        } else if (request.overdueCount() == 0 && request.recentLateCount() == 0
+                && (request.recentPaidCount() >= 3 || "PUNTUAL".equals(request.currentRiskProfile()))) {
+            frequency = Frequency.BAJA;
+        }
+        String profile = switch (frequency) {
+            case BAJA -> "PUNTUAL";
+            case MEDIA -> "MODERADO";
+            case ALTA -> "MOROSO";
+        };
+        Integer hour = request.commonReplyHour() != null ? request.commonReplyHour() : request.preferredContactHour();
+        return new BehaviorAnalysisResponse(profile, hour, frequency,
+                "Estrategia calculada con el perfil y el historial reciente de pagos.", "LOCAL_FALLBACK");
+    }
+
+    private int schedulePlan(ObligationDto ob, BehaviorAnalysisResponse strategy, List<ReminderRule> rules,
+                             List<PaymentReminder> existing, LocalDate today) {
+        Set<ReminderPhase> phases = switch (strategy.recommendedFrequency()) {
+            case BAJA -> EnumSet.of(ReminderPhase.PRE_VENCIMIENTO);
+            case MEDIA -> EnumSet.of(ReminderPhase.PRE_VENCIMIENTO, ReminderPhase.DIA_VENCIMIENTO, ReminderPhase.MORA_TEMPRANA);
+            case ALTA -> EnumSet.complementOf(EnumSet.of(ReminderPhase.PERSONALIZADO));
+        };
+        if ("PRORROGA".equals(ob.status())) {
+            phases.remove(ReminderPhase.PRE_VENCIMIENTO);
+            phases.add(ReminderPhase.DIA_VENCIMIENTO);
+        }
+        for (PaymentReminder reminder : existing) {
+            if (matchesObligation(reminder, ob)
+                    && (reminder.getStatus() == ReminderStatus.ENVIADO
+                        || reminder.getStatus() == ReminderStatus.PRORROGA && reminder.getLastSentAt() != null)) {
+                phases.remove(reminder.getPhase());
+            }
+        }
+        int created = 0;
+        for (ReminderRule rule : rules) {
+            if (!phases.remove(rule.getPhase())) {
+                continue;
+            }
+            int offset = strategy.recommendedFrequency() == Frequency.BAJA
+                    && rule.getPhase() == ReminderPhase.PRE_VENCIMIENTO ? -2 : rule.getDaysOffset();
+            LocalDate date = ob.dueDate().plusDays(offset);
+            if (date.isBefore(today)) {
+                boolean preventiveStillUseful = rule.getPhase() == ReminderPhase.PRE_VENCIMIENTO
+                        && (ob.dueDate().isAfter(today)
+                            || (ob.dueDate().equals(today) && strategy.recommendedFrequency() == Frequency.BAJA));
+                if (!preventiveStillUseful) {
+                    continue;
+                }
+                date = today;
+            }
+            int hour = strategy.optimalContactHour() != null ? strategy.optimalContactHour() : rule.getDefaultHour();
+            hour = Math.clamp(hour, 7, 21);
+            PaymentReminder reminder = buildFromObligation(ob, rule.getPhase(), date.atTime(LocalTime.of(hour, 0)));
+            reminder.setAutomatic(true);
+            reminder.setStrategyRiskProfile(strategy.recommendedRiskProfile());
+            reminder.setStrategySummary("Frecuencia %s · Perfil %s · %02d:00 Lima · %s. %s".formatted(
+                    strategy.recommendedFrequency(), strategy.recommendedRiskProfile(), hour,
+                    strategy.provider(), strategy.summary()));
+            reminderRepository.save(reminder);
+            created++;
+        }
+        return created;
+    }
+
+    @Scheduled(fixedDelayString = "${app.reminder-dispatch-delay-ms:60000}",
+            initialDelayString = "${app.reminder-dispatch-initial-delay-ms:30000}")
     public int processDueReminders() {
         List<PaymentReminder> dueList = reminderRepository.findByStatusAndScheduledForLessThanEqual(
-                ReminderStatus.PROGRAMADO, LocalDateTime.now());
+                ReminderStatus.PROGRAMADO, LocalDateTime.now(COLLECTION_ZONE));
         int processed = 0;
         for (PaymentReminder reminder : dueList) {
             dispatchReminder(reminder);
-            processed++;
+            if (reminder.getStatus() != ReminderStatus.PROGRAMADO) {
+                processed++;
+            }
         }
         return processed;
     }
 
     public int reconcileStatuses() {
-        List<ObligationDto> allObligations = clients.fetchAllObligations();
-        if (allObligations.isEmpty()) {
-            return 0;
-        }
-        Map<Long, ObligationDto> obMap = allObligations.stream()
-                .collect(Collectors.toMap(ObligationDto::id, o -> o, (a, b) -> a));
+        return syncFromObligations().get("reconciledCount");
+    }
 
-        List<PaymentReminder> openReminders = reminderRepository.findByStatusIn(
-                List.of(ReminderStatus.PROGRAMADO, ReminderStatus.ENVIADO, ReminderStatus.ERROR, ReminderStatus.PRORROGA));
-
+    private int reconcileStatuses(Map<Long, ObligationDto> obligations,
+                                  Map<Long, List<PaymentReminder>> remindersByObligation,
+                                  Map<Long, ReminderPlan> plans, String ruleContext) {
         int updated = 0;
-        for (PaymentReminder r : openReminders) {
-            ObligationDto ob = obMap.get(r.getObligationId());
-            if (ob == null) {
-                continue;
+        for (var entry : remindersByObligation.entrySet()) {
+            ObligationDto ob = obligations.get(entry.getKey());
+            ReminderPlan plan = plans.get(entry.getKey());
+            boolean currentPlan = ob != null && plan != null
+                    && plan.matches(ob.debtorId(), ob.dueDate(), planningContext(ob, ruleContext));
+            for (PaymentReminder reminder : entry.getValue()) {
+                boolean alreadySent = reminder.getStatus() == ReminderStatus.ENVIADO
+                        || reminder.getStatus() == ReminderStatus.PRORROGA && reminder.getLastSentAt() != null;
+                ReminderStatus next = null;
+                if (ob != null && "PAGADO".equals(ob.status()) && reminder.getDebtorId().equals(ob.debtorId())) {
+                    next = ReminderStatus.PAGADO;
+                } else if (ob != null && "INCUMPLIDO".equals(ob.status()) && reminder.getDebtorId().equals(ob.debtorId())) {
+                    next = ReminderStatus.INCUMPLIDO;
+                } else if (!alreadySent && (ob == null || !reminder.getDebtorId().equals(ob.debtorId())
+                        || reminder.isAutomatic() && (!currentPlan || !matchesObligation(reminder, ob)))) {
+                    next = ReminderStatus.CANCELADO;
+                }
+                if (next != null && next != reminder.getStatus()) {
+                    reminder.setStatus(next);
+                    updated++;
+                }
             }
-            boolean changed = syncSnapshot(r, ob);
-            if ("PAGADO".equalsIgnoreCase(ob.status()) && r.getStatus() != ReminderStatus.PAGADO) {
-                r.setStatus(ReminderStatus.PAGADO);
-                changed = true;
-            } else if ("PRORROGA".equalsIgnoreCase(ob.status()) && r.getStatus() == ReminderStatus.ENVIADO) {
-                r.setStatus(ReminderStatus.PRORROGA);
-                changed = true;
-            } else if ("INCUMPLIDO".equalsIgnoreCase(ob.status()) && r.getStatus() != ReminderStatus.INCUMPLIDO) {
-                r.setStatus(ReminderStatus.INCUMPLIDO);
-                changed = true;
-            }
-            if (changed) {
-                reminderRepository.save(r);
-                updated++;
+        }
+        for (Long id : plans.keySet()) {
+            ObligationDto obligation = obligations.get(id);
+            if (obligation == null || !ACTIVE_STATUSES.contains(obligation.status())) {
+                planRepository.deleteById(id);
             }
         }
         return updated;
@@ -241,19 +398,30 @@ public class ReminderEngineService {
     // --- Internal helpers ---
 
     private PaymentReminder dispatchReminder(PaymentReminder reminder) {
-        Optional<ObligationDto> obOpt = clients.fetchObligationById(reminder.getObligationId());
-        if (obOpt.isPresent()) {
-            ObligationDto ob = obOpt.get();
-            syncSnapshot(reminder, ob);
-            if ("PAGADO".equalsIgnoreCase(ob.status())) {
-                reminder.setStatus(ReminderStatus.PAGADO);
-                return reminderRepository.save(reminder);
-            }
+        ObligationDto obligation = clients.fetchObligationById(reminder.getObligationId()).orElse(null);
+        if (obligation == null) {
+            reminder.setLastError("No se pudo verificar la obligación. Se pospone el envío.");
+            return reminder;
+        }
+        if (!reminder.getDebtorId().equals(obligation.debtorId())
+                || (reminder.isAutomatic() && !matchesObligation(reminder, obligation))) {
+            reminder.setStatus(ReminderStatus.CANCELADO);
+            return reminder;
+        }
+        if ("PAGADO".equals(obligation.status()) || "INCUMPLIDO".equals(obligation.status())) {
+            reminder.setStatus(ReminderStatus.valueOf(obligation.status()));
+            return reminder;
+        }
+        syncSnapshot(reminder, obligation);
+        String chatId = reminder.getTelegramChatId();
+        if (reminder.isAutomatic() && (chatId == null || chatId.isBlank())) {
+            reminder.setLastError("El cliente aún no ha vinculado su Telegram (/vincular).");
+            return reminder;
         }
 
         boolean aiGenerated = false;
         if (reminder.getGeneratedMessage() == null || reminder.getGeneratedMessage().isBlank()) {
-            AiMessageResponse ai = clients.generateAiMessage(reminder, obOpt.orElse(null));
+            AiMessageResponse ai = clients.generateAiMessage(reminder, obligation);
             reminder.setGeneratedMessage(ai.message());
             reminder.setAiRecommendation(ai.recommendedTone() + " (" + ai.recommendedContactHour() + "h) - " + ai.strategyNote());
             aiGenerated = ai.usedGemini();
@@ -262,7 +430,6 @@ public class ReminderEngineService {
         reminder.setAttempts(reminder.getAttempts() + 1);
         reminder.setLastSentAt(Instant.now());
 
-        String chatId = reminder.getTelegramChatId();
         if (chatId == null || chatId.isBlank()) {
             String err = "El cliente aún no ha vinculado su Telegram (/vincular)";
             reminder.setStatus(ReminderStatus.ERROR);
@@ -281,7 +448,8 @@ public class ReminderEngineService {
             return saved;
         } else {
             reminder.setStatus(ReminderStatus.ERROR);
-            reminder.setLastError(sendResult.errorMessage());
+            String error = sendResult.errorMessage();
+            reminder.setLastError(error == null || error.length() <= 500 ? error : error.substring(0, 500));
             PaymentReminder saved = reminderRepository.save(reminder);
             clients.logTracking(saved, chatId, "FAILED", saved.getGeneratedMessage(), sendResult.errorMessage(), aiGenerated, null);
             return saved;
@@ -304,21 +472,21 @@ public class ReminderEngineService {
         return reminder;
     }
 
-    private boolean syncSnapshot(PaymentReminder r, ObligationDto ob) {
-        boolean changed = false;
-        if (ob.debtorTelegramChatId() != null && !ob.debtorTelegramChatId().equals(r.getTelegramChatId())) {
-            r.setTelegramChatId(ob.debtorTelegramChatId());
-            changed = true;
-        }
-        if (ob.dueDate() != null && !ob.dueDate().equals(r.getDueDate())) {
-            r.setDueDate(ob.dueDate());
-            changed = true;
-        }
-        return changed;
+    private boolean matchesObligation(PaymentReminder reminder, ObligationDto obligation) {
+        return reminder.getDebtorId().equals(obligation.debtorId()) && reminder.getDueDate().equals(obligation.dueDate());
+    }
+
+    private void syncSnapshot(PaymentReminder reminder, ObligationDto obligation) {
+        reminder.setTelegramChatId(obligation.debtorTelegramChatId());
+        reminder.setDebtorName(obligation.debtorName());
+        reminder.setConcept(obligation.concept());
+        reminder.setAmount(obligation.amount());
+        reminder.setCurrency(obligation.currency());
+        reminder.setDueDate(obligation.dueDate());
     }
 
     private PaymentReminder getReminderEntity(Long id) {
-        return reminderRepository.findById(id)
+        return reminderRepository.findForUpdate(id)
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Recordatorio no encontrado: " + id));
     }
 }

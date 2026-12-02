@@ -44,8 +44,9 @@ Plataforma basada en microservicios con **Java 21**, **Spring Boot 3.4**, **Post
    - Desde Telegram real o desde el simulador en `/tracking`, el cliente envía `/vincular PAY-1001`.
    - También puede usar `/estado`, `/pagar <ID>`, `/prorroga <ID> <DIAS>` o escribir en lenguaje natural (ej. *"Ya pagué mi cuota"* o *"Necesito 4 días más"*).
 3. **Recordatorios y Reglas (`/reminders`)**:
-   - Haz clic en **Sincronizar con Obligaciones** para generar recordatorios según las reglas (antes, el mismo día y después del vencimiento) y la hora preferida/óptima por IA.
-   - Usa **Redactar IA** o **Enviar Ya** para despachar por Telegram y revisar la trazabilidad en `/tracking`.
+   - El motor sincroniza las obligaciones automáticamente. Aplica una estrategia de frecuencia baja (1 aviso), media (hasta 3) o alta (hasta 4) y programa los envíos en hora de Lima.
+   - Los avisos se envían por Telegram cuando llega su fecha y hora. El motor recalcula los avisos pendientes al aprobar una prórroga y los cierra al registrar un pago. Revisa la estrategia aplicada en `/reminders` y los envíos en `/tracking`.
+   - **Sincronizar con Obligaciones** y **Despachar Vencidos Ahora** permiten ejecutar esos procesos de inmediato desde el panel.
 
 ## Pruebas Automatizadas
 

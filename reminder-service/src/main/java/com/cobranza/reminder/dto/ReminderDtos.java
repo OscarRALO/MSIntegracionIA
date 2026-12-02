@@ -46,6 +46,7 @@ public class ReminderDtos {
             ReminderStatus status,
             String generatedMessage,
             String aiRecommendation,
+            String strategySummary,
             int attempts,
             Instant lastSentAt,
             String lastError,
@@ -68,6 +69,7 @@ public class ReminderDtos {
                     r.getStatus(),
                     r.getGeneratedMessage(),
                     r.getAiRecommendation(),
+                    r.getStrategySummary(),
                     r.getAttempts(),
                     r.getLastSentAt(),
                     r.getLastError(),
@@ -120,8 +122,33 @@ public class ReminderDtos {
             BigDecimal amount,
             String currency,
             LocalDate dueDate,
-            String status
+            String status,
+            Instant paidAt
     ) {
+    }
+
+    public enum Frequency {
+        BAJA, MEDIA, ALTA
+    }
+
+    public record BehaviorAnalysisRequest(
+            Long debtorId, String fullName, String currentRiskProfile,
+            long totalObligations, long paidCount, long pendingCount, long overdueCount,
+            BigDecimal totalPendingAmount, long sentNotificationsCount, long inboundRepliesCount,
+            long recentPaidCount, long recentLateCount, Integer preferredContactHour, Integer commonReplyHour
+    ) {
+    }
+
+    public record BehaviorAnalysisResponse(
+            String recommendedRiskProfile, Integer optimalContactHour, Frequency recommendedFrequency,
+            String summary, String provider
+    ) {
+    }
+
+    public record InteractionCounts(long outboundCount, long inboundCount) {
+    }
+
+    public record TelegramReply(Instant createdAt) {
     }
 
     public record AiMessageResponse(

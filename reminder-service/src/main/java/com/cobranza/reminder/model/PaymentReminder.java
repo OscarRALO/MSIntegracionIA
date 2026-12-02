@@ -65,6 +65,14 @@ public class PaymentReminder {
     @Column(length = 500)
     private String aiRecommendation;
 
+    private Boolean automatic;
+
+    @Column(columnDefinition = "TEXT")
+    private String strategySummary;
+
+    @Column(length = 30)
+    private String strategyRiskProfile;
+
     @Column(nullable = false)
     private int attempts = 0;
 
@@ -206,6 +214,31 @@ public class PaymentReminder {
 
     public void setAiRecommendation(String aiRecommendation) {
         this.aiRecommendation = aiRecommendation;
+    }
+
+    public boolean isAutomatic() {
+        // Antes de guardar el origen, los avisos de reglas usaban fases distintas de PERSONALIZADO.
+        return automatic != null ? automatic : phase != ReminderPhase.PERSONALIZADO;
+    }
+
+    public void setAutomatic(boolean automatic) {
+        this.automatic = automatic;
+    }
+
+    public String getStrategySummary() {
+        return strategySummary;
+    }
+
+    public void setStrategySummary(String strategySummary) {
+        this.strategySummary = strategySummary;
+    }
+
+    public String getStrategyRiskProfile() {
+        return strategyRiskProfile;
+    }
+
+    public void setStrategyRiskProfile(String strategyRiskProfile) {
+        this.strategyRiskProfile = strategyRiskProfile;
     }
 
     public int getAttempts() {

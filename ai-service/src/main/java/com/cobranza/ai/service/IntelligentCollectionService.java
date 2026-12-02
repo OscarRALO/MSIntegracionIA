@@ -5,6 +5,7 @@ import com.cobranza.ai.client.GeminiClient.GeminiCallResult;
 import com.cobranza.ai.dto.AiDtos.AiStatusResponse;
 import com.cobranza.ai.dto.AiDtos.BehaviorAnalysisRequest;
 import com.cobranza.ai.dto.AiDtos.BehaviorAnalysisResponse;
+import com.cobranza.ai.dto.AiDtos.Frequency;
 import com.cobranza.ai.dto.AiDtos.GenerateMessageRequest;
 import com.cobranza.ai.dto.AiDtos.GenerateMessageResponse;
 import com.cobranza.ai.dto.AiDtos.ReplyAnalysisRequest;
@@ -15,6 +16,7 @@ import com.fasterxml.jackson.databind.JsonNode;
 import org.springframework.stereotype.Service;
 
 import java.time.LocalDate;
+import java.time.ZoneId;
 import java.time.temporal.ChronoUnit;
 import java.util.List;
 import java.util.Locale;
@@ -25,6 +27,7 @@ import java.util.regex.Pattern;
 public class IntelligentCollectionService {
 
     private static final Pattern NUMBER_PATTERN = Pattern.compile("(\\d+)");
+    private static final ZoneId COLLECTION_ZONE = ZoneId.of("America/Lima");
 
     private final GeminiClient geminiClient;
     private final AiInteractionLogRepository logRepository;
@@ -44,7 +47,7 @@ public class IntelligentCollectionService {
     }
 
     public GenerateMessageResponse generateReminderMessage(GenerateMessageRequest req) {
-        long daysDiff = ChronoUnit.DAYS.between(LocalDate.now(), req.dueDate());
+        long daysDiff = ChronoUnit.DAYS.between(LocalDate.now(COLLECTION_ZONE), req.dueDate());
         String currency = req.currency() != null && !req.currency().isBlank() ? req.currency() : "USD";
         String risk = req.riskProfile() != null ? req.riskProfile() : "MODERADO";
         String phase = req.reminderPhase() != null ? req.reminderPhase() : resolvePhase(daysDiff);
@@ -123,12 +126,20 @@ public class IntelligentCollectionService {
                 - Monto pendiente total: %s
                 - Notificaciones enviadas: %d
                 - Respuestas recibidas por Telegram: %d
+                - Últimos pagos confirmados de la muestra: %d
+                - Pagos de la muestra hechos después del vencimiento: %d
+                - Hora preferida: %s
+                - Hora habitual de respuesta en Telegram (Lima): %s
+
+                Prioriza el historial reciente y utiliza la hora habitual si existe. Considera frecuencia
+                BAJA para pagos puntuales, MEDIA para atrasos ocasionales o poco historial,
+                y ALTA para atrasos recurrentes. El motor aplica un máximo de 1, 3 o 4 avisos respectivamente.
 
                 Responde EXCLUSIVAMENTE un objeto JSON válido con estas claves:
                 {
                   "recommendedRiskProfile": "PUNTUAL | MODERADO | MOROSO",
                   "optimalContactHour": 10,
-                  "recommendedFrequency": "BAJA (solo 1 aviso previo) | MEDIA (3 días antes y día de vencimiento) | ALTA (preventivo, vencimiento y seguimiento cada 48h)",
+                  "recommendedFrequency": "BAJA | MEDIA | ALTA",
                   "summary": "análisis breve y accionable en español"
                 }
                 """.formatted(
@@ -140,18 +151,28 @@ public class IntelligentCollectionService {
                 req.overdueCount(),
                 req.totalPendingAmount(),
                 req.sentNotificationsCount(),
-                req.inboundRepliesCount()
+                req.inboundRepliesCount(),
+                req.recentPaidCount(),
+                req.recentLateCount(),
+                req.preferredContactHour(),
+                req.commonReplyHour()
         );
 
         GeminiCallResult result = geminiClient.generateJson(prompt);
         if (result.json().isPresent()) {
             JsonNode node = result.json().get();
             String profile = normalizeRiskProfile(node.path("recommendedRiskProfile").asText(""));
-            if (!profile.isBlank()) {
+            Frequency frequency = switch (node.path("recommendedFrequency").asText("").trim().toUpperCase(Locale.ROOT)) {
+                case "BAJA" -> Frequency.BAJA;
+                case "MEDIA" -> Frequency.MEDIA;
+                case "ALTA" -> Frequency.ALTA;
+                default -> null;
+            };
+            if (!profile.isBlank() && frequency != null) {
                 BehaviorAnalysisResponse response = new BehaviorAnalysisResponse(
                         profile,
-                        clampHour(node.path("optimalContactHour").asInt(10)),
-                        node.path("recommendedFrequency").asText("MEDIA"),
+                        clampHour(node.path("optimalContactHour").asInt(behaviorContactHour(req, profile))),
+                        frequency,
                         node.path("summary").asText("Análisis generado por Gemini AI."),
                         true,
                         "GEMINI:" + geminiClient.getModel()
@@ -260,27 +281,31 @@ public class IntelligentCollectionService {
 
     private BehaviorAnalysisResponse buildFallbackBehavior(BehaviorAnalysisRequest req) {
         String recommended;
-        int optimalHour;
-        String frequency;
+        Frequency frequency;
         String summary;
 
-        if (req.overdueCount() >= 2 || (req.overdueCount() >= 1 && req.paidCount() == 0)) {
+        if (req.recentLateCount() >= 2 || req.overdueCount() >= 2
+                || (req.recentPaidCount() < 3 && "MOROSO".equals(normalizeRiskProfile(req.currentRiskProfile())))) {
             recommended = "MOROSO";
-            optimalHour = 18;
-            frequency = "ALTA (preventivo 3 días antes, día de vencimiento y seguimiento cada 48h)";
-            summary = "Registra obligaciones vencidas sin compensación reciente. Se recomienda seguimiento cercano al final de la jornada.";
-        } else if (req.overdueCount() == 0 && req.paidCount() >= 1) {
+            frequency = Frequency.ALTA;
+            summary = "El historial o el perfil indica atrasos recurrentes. Se programará seguimiento después del vencimiento.";
+        } else if (req.overdueCount() == 0 && req.recentLateCount() == 0
+                && (req.recentPaidCount() >= 3 || "PUNTUAL".equals(normalizeRiskProfile(req.currentRiskProfile())))) {
             recommended = "PUNTUAL";
-            optimalHour = 9;
-            frequency = "BAJA (recordatorio amigable 3 días antes y confirmación el día de vencimiento)";
-            summary = "Buen historial de cumplimiento sin morosidad activa. Basta con recordatorios preventivos en horario matutino.";
+            frequency = Frequency.BAJA;
+            summary = "El historial o el perfil indica pagos puntuales. Se programará un aviso preventivo.";
         } else {
             recommended = "MODERADO";
-            optimalHour = 14;
-            frequency = "MEDIA (3 días antes, día de vencimiento y 1 seguimiento post-vencimiento)";
-            summary = "Comportamiento intermedio. Se sugiere mantener recordatorios estándar en horario vespertino.";
+            frequency = Frequency.MEDIA;
+            summary = "Hay poco historial o atrasos ocasionales. Se aplica una frecuencia intermedia.";
         }
-        return new BehaviorAnalysisResponse(recommended, optimalHour, frequency, summary, false, "FALLBACK_RULES");
+        return new BehaviorAnalysisResponse(recommended, behaviorContactHour(req, recommended),
+                frequency, summary, false, "FALLBACK_RULES");
+    }
+
+    private int behaviorContactHour(BehaviorAnalysisRequest req, String riskProfile) {
+        Integer preferred = req.commonReplyHour() != null ? req.commonReplyHour() : req.preferredContactHour();
+        return defaultHour(preferred, riskProfile);
     }
 
     private ReplyAnalysisResponse buildFallbackReply(ReplyAnalysisRequest req) {

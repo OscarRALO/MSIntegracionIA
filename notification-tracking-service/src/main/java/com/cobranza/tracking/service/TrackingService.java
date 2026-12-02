@@ -47,7 +47,8 @@ public class TrackingService {
     public List<TrackingLogResponse> findLogs(Long debtorId,
                                               Long obligationId,
                                               NotificationDirection direction,
-                                              NotificationStatus status) {
+                                              NotificationStatus status,
+                                              Integer limit) {
         List<NotificationLog> base;
         if (debtorId != null) {
             base = repository.findByDebtorIdOrderByCreatedAtDesc(debtorId);
@@ -59,6 +60,7 @@ public class TrackingService {
         return base.stream()
                 .filter(l -> direction == null || l.getDirection() == direction)
                 .filter(l -> status == null || l.getStatus() == status)
+                .limit(limit == null ? Long.MAX_VALUE : Math.max(0, limit))
                 .map(TrackingLogResponse::from)
                 .toList();
     }

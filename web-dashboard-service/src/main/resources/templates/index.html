@@ -1,152 +1,116 @@
 <!DOCTYPE html>
 <html lang="es" xmlns:th="http://www.thymeleaf.org">
-<head th:replace="~{fragments/layout :: head('Panel Principal')}"></head>
+<head th:replace="~{fragments/layout :: head('Resumen')}"></head>
 <body>
-<nav th:replace="~{fragments/layout :: navbar(${activePage})}"></nav>
+<header th:replace="~{fragments/layout :: navbar(${activePage})}"></header>
 <div th:replace="~{fragments/layout :: alerts}"></div>
 
-<div class="container-fluid px-4 pb-5">
-    <div class="d-flex flex-wrap justify-content-between align-items-center mb-3 gap-2">
-        <div>
-            <h3 class="mb-0">Panel de Seguimiento y Monitoreo</h3>
-            <small class="text-muted">Vista centralizada de obligaciones, automatización con Gemini AI y notificaciones por Telegram</small>
+<main class="workspace page">
+    <section class="summary-banner" aria-labelledby="page-title">
+        <div class="summary-intro">
+            <h1 id="page-title">Resumen de cobranza</h1>
+            <div class="page-actions">
+                <form th:action="@{/reminders/process-due}" method="post">
+                    <input type="hidden" name="back" value="/">
+                    <button class="btn btn-ink" type="submit">Procesar envíos</button>
+                </form>
+                <form th:action="@{/reminders/sync}" method="post">
+                    <input type="hidden" name="back" value="/">
+                    <button class="btn btn-banner-outline" type="submit">Sincronizar avisos</button>
+                </form>
+                <form th:action="@{/actions/refresh-overdue}" method="post">
+                    <button class="btn btn-banner-outline" type="submit">Actualizar vencidos</button>
+                </form>
+            </div>
         </div>
-        <div class="d-flex gap-2 flex-wrap">
-            <form th:action="@{/actions/refresh-overdue}" method="post">
-                <button class="btn btn-outline-warning btn-sm" type="submit">Actualizar Vencidos</button>
-            </form>
-            <form th:action="@{/reminders/sync}" method="post">
-                <input type="hidden" name="back" value="/">
-                <button class="btn btn-primary btn-sm" type="submit">Sincronizar Recordatorios</button>
-            </form>
-            <form th:action="@{/reminders/process-due}" method="post">
-                <input type="hidden" name="back" value="/">
-                <button class="btn btn-success btn-sm" type="submit">Procesar Cola Pendiente</button>
-            </form>
+        <div class="summary-balance">
+            <span>Monto pendiente</span>
+            <strong th:text="'$' + ${totalPendingAmount}">$0.00</strong>
+            <span th:text="${pendingCount + overdueCount} + ' obligaciones por cobrar'">0 obligaciones por cobrar</span>
         </div>
-    </div>
+    </section>
 
-    <!-- KPIs -->
-    <div class="row g-3 mb-4">
-        <div class="col-md-3 col-sm-6">
-            <div class="card p-3">
-                <div class="text-muted small">Monto Pendiente Total</div>
-                <div class="kpi-value text-primary" th:text="'$' + ${totalPendingAmount}">$0.00</div>
-                <div class="small text-muted">
-                    <span th:text="${debtorCount}">0</span> deudores ·
-                    <span th:text="${linkedTelegramCount}">0</span> con Telegram vinculado
-                </div>
+    <section class="stat-strip" aria-label="Indicadores de cobranza">
+        <article class="stat">
+            <div class="stat-label">Clientes</div>
+            <div class="stat-number" th:text="${debtorCount}">0</div>
+            <div class="stat-detail"><strong th:text="${linkedTelegramCount}">0</strong> vinculados a Telegram</div>
+        </article>
+        <article class="stat">
+            <div class="stat-label">Obligaciones</div>
+            <div class="stat-number"><span th:text="${pendingCount}">0</span><span class="stat-unit">pendientes</span></div>
+            <div class="stat-detail">
+                <span><strong th:text="${overdueCount}">0</strong> vencidas</span>
+                <span><strong th:text="${paidCount}">0</strong> pagadas</span>
             </div>
-        </div>
-        <div class="col-md-3 col-sm-6">
-            <div class="card p-3">
-                <div class="text-muted small">Estado de Obligaciones</div>
-                <div class="kpi-value">
-                    <span class="text-warning" th:text="${pendingCount}">0</span> /
-                    <span class="text-danger" th:text="${overdueCount}">0</span> /
-                    <span class="text-success" th:text="${paidCount}">0</span>
-                </div>
-                <div class="small text-muted">Pendientes / Vencidas / Pagadas</div>
+        </article>
+        <article class="stat">
+            <div class="stat-label">Recordatorios</div>
+            <div class="stat-number"><span th:text="${scheduledReminders}">0</span><span class="stat-unit">programados</span></div>
+            <div class="stat-detail"><strong th:text="${sentReminders}">0</strong> enviados</div>
+        </article>
+        <article class="stat">
+            <div class="stat-label">Telegram</div>
+            <div class="stat-number"><span th:text="${trackingSummary.inboundRepliesCount}">0</span><span class="stat-unit">respuestas</span></div>
+            <div class="stat-detail">
+                <span><strong th:text="${trackingSummary.sentCount}">0</strong> envíos</span>
+                <span><strong th:text="${trackingSummary.failedCount}">0</strong> fallidos</span>
+                <span><strong th:text="${trackingSummary.aiGeneratedCount}">0</strong> con IA</span>
             </div>
-        </div>
-        <div class="col-md-3 col-sm-6">
-            <div class="card p-3">
-                <div class="text-muted small">Recordatorios</div>
-                <div class="kpi-value">
-                    <span class="text-info" th:text="${scheduledReminders}">0</span>
-                    <small class="fs-6 text-muted">prog.</small> ·
-                    <span class="text-success" th:text="${sentReminders}">0</span>
-                    <small class="fs-6 text-muted">env.</small>
-                </div>
-                <div class="small text-muted"><a th:href="@{/reminders}">Gestionar programación &rarr;</a></div>
-            </div>
-        </div>
-        <div class="col-md-3 col-sm-6">
-            <div class="card p-3">
-                <div class="text-muted small">Trazabilidad Telegram</div>
-                <div class="kpi-value">
-                    <span class="text-success" th:text="${trackingSummary.sentCount}">0</span>
-                    <small class="fs-6 text-muted">env.</small> ·
-                    <span class="text-primary" th:text="${trackingSummary.inboundRepliesCount}">0</span>
-                    <small class="fs-6 text-muted">resp.</small>
-                </div>
-                <div class="small text-muted">
-                    Errores: <span class="text-danger fw-semibold" th:text="${trackingSummary.failedCount}">0</span> ·
-                    IA: <span th:text="${trackingSummary.aiGeneratedCount}">0</span>
-                </div>
-            </div>
-        </div>
-    </div>
+        </article>
+    </section>
 
-    <div class="row g-4">
-        <!-- Estado Microservicios -->
-        <div class="col-lg-4">
-            <div class="card p-3 h-100">
-                <h5 class="mb-3">Estado de Microservicios</h5>
-                <ul class="list-group list-group-flush mb-3">
-                    <li th:each="svc : ${servicesHealth}" class="list-group-item d-flex justify-content-between align-items-center px-0">
-                        <span th:text="${svc.name}">service</span>
-                        <span th:if="${svc.up}" class="badge bg-success">UP</span>
-                        <span th:unless="${svc.up}" class="badge bg-danger">DOWN</span>
-                    </li>
-                </ul>
-                <div class="border-top pt-3 small">
-                    <div class="mb-1">
-                        <strong>Gemini AI:</strong>
-                        <span th:if="${aiStatus.geminiConfigured}" class="badge bg-success" th:text="'Activo (' + ${aiStatus.model} + ')'">Activo</span>
-                        <span th:unless="${aiStatus.geminiConfigured}" class="badge bg-secondary">Modo Reglas Locales (sin GEMINI_API_KEY)</span>
-                    </div>
-                    <div>
-                        <strong>Telegram Bot:</strong>
-                        <span th:if="${botStatus.tokenConfigured}" class="badge bg-success" th:text="'Token OK ' + ${botStatus.botUsername}">OK</span>
-                        <span th:unless="${botStatus.tokenConfigured}" class="badge bg-secondary">Sin Token (Simulador disponible)</span>
-                    </div>
-                </div>
+    <div class="content-grid">
+        <section class="card p-3" aria-labelledby="recent-title">
+            <div class="section-toolbar">
+                <h2 id="recent-title">Obligaciones recientes</h2>
+                <a class="btn btn-outline-secondary btn-sm" th:href="@{/debtors}">Ver obligaciones <span aria-hidden="true">→</span></a>
             </div>
-        </div>
+            <div class="table-responsive">
+                <table class="table table-hover align-middle mb-0">
+                    <thead class="table-light">
+                    <tr>
+                        <th scope="col">Cliente</th>
+                        <th scope="col">Concepto</th>
+                        <th scope="col">Monto</th>
+                        <th scope="col">Vencimiento</th>
+                        <th scope="col">Estado</th>
+                    </tr>
+                    </thead>
+                    <tbody>
+                    <tr th:if="${#lists.isEmpty(obligations)}">
+                        <td colspan="5" class="text-center text-muted py-4">Todavía no hay obligaciones registradas.</td>
+                    </tr>
+                    <tr th:each="ob : ${obligations}">
+                        <td><strong th:text="${ob.debtorName}">Cliente</strong><small class="record-id" th:text="'#' + ${ob.id}">#1</small></td>
+                        <td th:text="${ob.concept}">Concepto</td>
+                        <td class="table-value" th:text="${ob.currency + ' ' + ob.amount}">USD 100</td>
+                        <td class="table-value" th:text="${ob.dueDate}">2026-01-01</td>
+                        <td>
+                            <span class="badge" th:classappend="${ob.status == 'PAGADO'} ? 'bg-success' : (${ob.status == 'VENCIDO' || ob.status == 'INCUMPLIDO'} ? 'bg-danger' : (${ob.status == 'PRORROGA'} ? 'bg-info' : 'bg-warning'))"
+                                  th:text="${ob.status}">PENDIENTE</span>
+                        </td>
+                    </tr>
+                    </tbody>
+                </table>
+            </div>
+        </section>
 
-        <!-- Obligaciones recientes -->
-        <div class="col-lg-8">
-            <div class="card p-3 h-100">
-                <div class="d-flex justify-content-between align-items-center mb-3">
-                    <h5 class="mb-0">Obligaciones de Pago Recientes</h5>
-                    <a class="btn btn-outline-primary btn-sm" th:href="@{/debtors}">Ver CRUD completo</a>
-                </div>
-                <div class="table-responsive">
-                    <table class="table table-hover align-middle mb-0">
-                        <thead class="table-light">
-                        <tr>
-                            <th>#</th>
-                            <th>Cliente</th>
-                            <th>Concepto</th>
-                            <th>Monto</th>
-                            <th>Vencimiento</th>
-                            <th>Estado</th>
-                        </tr>
-                        </thead>
-                        <tbody>
-                        <tr th:if="${#lists.isEmpty(obligations)}">
-                            <td colspan="6" class="text-center text-muted py-3">Sin obligaciones registradas.</td>
-                        </tr>
-                        <tr th:each="ob : ${obligations}">
-                            <td th:text="${ob.id}">1</td>
-                            <td th:text="${ob.debtorName}">Cliente</td>
-                            <td th:text="${ob.concept}">Concepto</td>
-                            <td th:text="${ob.currency + ' ' + ob.amount}">USD 100</td>
-                            <td th:text="${ob.dueDate}">2026-01-01</td>
-                            <td>
-                                <span class="badge"
-                                      th:classappend="${ob.status == 'PAGADO'} ? 'bg-success' : (${ob.status == 'VENCIDO' || ob.status == 'INCUMPLIDO'} ? 'bg-danger' : (${ob.status == 'PRORROGA'} ? 'bg-info text-dark' : 'bg-warning text-dark'))"
-                                      th:text="${ob.status}">PENDIENTE</span>
-                            </td>
-                        </tr>
-                        </tbody>
-                    </table>
-                </div>
-            </div>
-        </div>
+        <section class="card p-3 service-panel" aria-labelledby="services-title">
+            <h2 id="services-title">Estado de los servicios</h2>
+            <ul class="list-group list-group-flush">
+                <li th:each="svc : ${servicesHealth}" class="list-group-item">
+                    <span th:text="${svc.name.startsWith('debtor-service') ? 'Deudores' : svc.name.startsWith('ai-service') ? 'Inteligencia artificial' : svc.name.startsWith('tracking-service') ? 'Seguimiento' : svc.name.startsWith('telegram-service') ? 'Telegram' : svc.name.startsWith('reminder-service') ? 'Recordatorios' : svc.name}">Servicio</span>
+                    <span class="service-state" th:classappend="${svc.up ? 'is-up' : 'is-down'}" th:text="${svc.up ? 'Operativo' : 'Sin conexión'}">Operativo</span>
+                </li>
+            </ul>
+            <dl class="service-settings">
+                <div><dt>Gemini</dt><dd th:text="${aiStatus.geminiConfigured ? aiStatus.model : 'Reglas locales'}">Reglas locales</dd></div>
+                <div><dt>Bot de Telegram</dt><dd th:text="${botStatus.tokenConfigured ? (#strings.isEmpty(botStatus.botUsername) ? 'Configurado' : botStatus.botUsername) : 'Modo simulador'}">Modo simulador</dd></div>
+            </dl>
+        </section>
     </div>
-</div>
+</main>
 
 <th:block th:replace="~{fragments/layout :: scripts}"></th:block>
 </body>

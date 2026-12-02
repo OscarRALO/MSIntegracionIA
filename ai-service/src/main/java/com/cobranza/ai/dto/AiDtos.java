@@ -44,14 +44,22 @@ public class AiDtos {
             long overdueCount,
             BigDecimal totalPendingAmount,
             long sentNotificationsCount,
-            long inboundRepliesCount
+            long inboundRepliesCount,
+            long recentPaidCount,
+            long recentLateCount,
+            Integer preferredContactHour,
+            Integer commonReplyHour
     ) {
+    }
+
+    public enum Frequency {
+        BAJA, MEDIA, ALTA
     }
 
     public record BehaviorAnalysisResponse(
             String recommendedRiskProfile,
             Integer optimalContactHour,
-            String recommendedFrequency,
+            Frequency recommendedFrequency,
             String summary,
             boolean usedGemini,
             String provider

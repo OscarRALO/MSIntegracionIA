@@ -40,8 +40,9 @@ public class TrackingController {
     public List<TrackingLogResponse> findLogs(@RequestParam(required = false) Long debtorId,
                                               @RequestParam(required = false) Long obligationId,
                                               @RequestParam(required = false) NotificationDirection direction,
-                                              @RequestParam(required = false) NotificationStatus status) {
-        return trackingService.findLogs(debtorId, obligationId, direction, status);
+                                              @RequestParam(required = false) NotificationStatus status,
+                                              @RequestParam(required = false) Integer limit) {
+        return trackingService.findLogs(debtorId, obligationId, direction, status, limit);
     }
 
     @GetMapping("/summary")
