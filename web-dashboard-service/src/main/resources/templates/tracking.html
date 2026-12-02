@@ -9,7 +9,8 @@
     <div class="page-heading">
         <h1>Monitoreo</h1>
         <div class="page-actions">
-            <a href="#simulador" class="btn btn-outline-secondary">Abrir simulador</a>
+            <button type="button" id="toggle-simulator" class="btn btn-outline-secondary"
+                    aria-controls="simulador" aria-expanded="true">Ocultar simulador</button>
         </div>
     </div>
 
@@ -179,5 +180,15 @@
 </main>
 
 <th:block th:replace="~{fragments/layout :: scripts}"></th:block>
+<script type="module">
+    const toggle = document.getElementById("toggle-simulator");
+    const simulator = document.getElementById("simulador");
+
+    toggle.addEventListener("click", () => {
+        const hidden = simulator.toggleAttribute("hidden");
+        toggle.setAttribute("aria-expanded", String(!hidden));
+        toggle.textContent = hidden ? "Mostrar simulador" : "Ocultar simulador";
+    });
+</script>
 </body>
 </html>

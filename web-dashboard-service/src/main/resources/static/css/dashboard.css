@@ -259,6 +259,7 @@ a { color: var(--accent); text-underline-offset: .2em; }
 .strategy-note { min-width: 10rem; color: var(--accent-dark); font-size: .78rem; }
 .alert { margin-top: 1rem; border-radius: .6rem; }
 .tracking-examples { margin: .7rem 0; font-size: .82rem; }
+#simulador[hidden] { display: none; }
 .tracking-examples summary { cursor: pointer; color: var(--muted); }
 .tracking-examples p { margin: .4rem 0 0; line-height: 1.65; }
 code { color: var(--accent-dark); }

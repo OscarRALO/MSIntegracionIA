@@ -38,7 +38,7 @@ Plataforma basada en microservicios con **Java 21**, **Spring Boot 3.4**, **Post
 ## Flujo de Uso Recomendado
 
 1. **Clientes y Obligaciones (`/debtors`)**:
-   - Ya existen 3 clientes y 4 obligaciones precargadas (`PAY-1001`, `PAY-1002`, `PAY-1003`).
+   - Con `APP_SEED_ENABLED=true`, el servicio carga 8 clientes ficticios (`PAY-1001` a `PAY-1008`) y 3 obligaciones de demostración por cliente. Los pagos incluyen fechas que permiten distinguir puntualidad y atrasos.
    - Cada cliente tiene un código `linkCode` (`PAY-...`) para vincular su chat de Telegram.
 2. **Vinculación en Telegram**:
    - Desde Telegram real o desde el simulador en `/tracking`, el cliente envía `/vincular PAY-1001`.
